@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.coverage
+htmlcov/
+.venv/
+dist/
+build/
+*.egg-info/
+.kelva/
+.DS_Store

@@ -1,0 +1,24 @@
+version: 1
+enabled: true
+profile: lite
+forge: github
+template: service
+takeover:
+  design: reviewer
+  merge: auto
+  release: human
+t4_policy:
+  mode: anti-mistake
+  allowed_approvers: []
+checks:
+  full: "ruff check --target-version py310 src tests && python3 -B -m unittest discover -s tests -t . -v && arch-harness check --stage milestone --json"
+  quick: "ruff check --target-version py310 src tests && arch-harness floor --json && arch-harness structure --json"
+risk:
+  T4:
+    - "CONSTRAINTS.md"
+    - ".harness/manifest.json"
+    - "pyproject.toml"
+    - "manifests/kelva.json"
+release:
+  mode: none
+  driver: custom

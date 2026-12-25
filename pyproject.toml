@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kelva"
+version = "1.0.0"
+description = "Read-only preflight, dynamic composition, and transactional rollback for three-host AI collaboration baselines"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+kelva = "kelva.cli.main:main"
+
+[tool.setuptools]
+packages = [
+    "kelva",
+    "kelva.core",
+    "kelva.adapters",
+    "kelva.cli",
+]
+
+[tool.setuptools.package-dir]
+"" = "src"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E9", "F"]
