@@ -1,0 +1,196 @@
+{
+  "schemaVersion": 1,
+  "kitVersion": "1.0.0",
+  "profiles": {
+    "lite": [
+      "arch-harness",
+      "agent-skills"
+    ],
+    "standard": [
+      "arch-harness",
+      "agent-skills",
+      "autopilot",
+      "delegate"
+    ],
+    "full": [
+      "arch-harness",
+      "agent-skills",
+      "autopilot",
+      "delegate",
+      "spec-guard",
+      "kb",
+      "agent-relay",
+      "role-hub"
+    ]
+  },
+  "retiredBlacklist": [
+    "module-crew",
+    "session-protocol",
+    "decision-inbox",
+    "tier-guard",
+    "delivery-brief",
+    "agent-skills-lite"
+  ],
+  "components": [
+    {
+      "id": "arch-harness",
+      "kind": "cli",
+      "hosts": ["agy", "claude", "codex"],
+      "dependsOn": [],
+      "source": {
+        "repo": "haigeerlab/arch-harness",
+        "tag": "v0.4.0",
+        "commit": "3dd13833e71d2786486cc23a82187711b7c4d729"
+      },
+      "contract": {
+        "type": "semver_range",
+        "minVersion": "0.4.0",
+        "maxExclusive": "1.0.0"
+      },
+      "capabilities": ["floor_check", "structure_check", "staged_gates"],
+      "fallbackSkills": ["constraint-driven-development"],
+      "fallbackAgents": [],
+      "optional": false
+    },
+    {
+      "id": "agent-skills",
+      "kind": "upstream",
+      "hosts": ["agy", "claude", "codex"],
+      "dependsOn": [],
+      "source": {
+        "repo": "addyosmani/agent-skills",
+        "tag": "v0.6.21",
+        "commit": "702dac3bb2282d8c88c003acb15070e21331cd08"
+      },
+      "contract": {
+        "type": "semver_range",
+        "minVersion": "0.6.21",
+        "maxExclusive": "1.0.0"
+      },
+      "capabilities": ["methodology_skills", "specialist_agents"],
+      "fallbackSkills": [],
+      "fallbackAgents": [],
+      "optional": false
+    },
+    {
+      "id": "autopilot",
+      "kind": "plugin",
+      "hosts": ["agy", "claude", "codex"],
+      "dependsOn": [],
+      "source": {
+        "repo": "haigeerlab/autopilot-hub",
+        "tag": "v0.2.2",
+        "commit": "6193fab4bf0ec4d9be7ee220afb87903159909cd"
+      },
+      "contract": {
+        "type": "semver_range",
+        "minVersion": "0.2.0",
+        "maxExclusive": "1.0.0"
+      },
+      "capabilities": ["governance", "t4_guard", "pr_lifecycle"],
+      "fallbackSkills": ["git-workflow-and-versioning"],
+      "fallbackAgents": [],
+      "optional": true
+    },
+    {
+      "id": "delegate",
+      "kind": "plugin",
+      "hosts": ["agy", "claude", "codex"],
+      "dependsOn": [],
+      "source": {
+        "repo": "haigeerlab/delegate-plugin",
+        "tag": "v0.24.1",
+        "commit": "d6110ba9d3ec0c9d868353073962174c0c8b91de"
+      },
+      "contract": {
+        "type": "interface_json",
+        "major": 1,
+        "minMinor": 15
+      },
+      "capabilities": ["cross_vendor_review", "scoped_delegation"],
+      "fallbackSkills": ["code-review-and-quality"],
+      "fallbackAgents": ["code-reviewer"],
+      "optional": true
+    },
+    {
+      "id": "spec-guard",
+      "kind": "plugin",
+      "hosts": ["agy", "claude", "codex"],
+      "dependsOn": [],
+      "source": {
+        "repo": "haigeerlab/spec-guard-plugin",
+        "tag": "v0.10.0",
+        "commit": "0c99c5a6c6b41655c89fc06957a5f9fac243517c"
+      },
+      "contract": {
+        "type": "interface_json",
+        "major": 2,
+        "minMinor": 0
+      },
+      "capabilities": ["multi_module_spec", "phase_hints"],
+      "fallbackSkills": ["spec-driven-development"],
+      "fallbackAgents": [],
+      "optional": true
+    },
+    {
+      "id": "kb",
+      "kind": "plugin",
+      "hosts": ["agy", "claude", "codex"],
+      "dependsOn": [],
+      "source": {
+        "repo": "haigeerlab/kb-plugin",
+        "tag": "v0.6.0",
+        "commit": "7e0d1d90c5758bb846721f4338843012f57a05b8"
+      },
+      "contract": {
+        "type": "interface_json",
+        "major": 1,
+        "minMinor": 0
+      },
+      "capabilities": ["knowledge_ask", "knowledge_save"],
+      "fallbackSkills": ["documentation-and-adrs"],
+      "fallbackAgents": [],
+      "optional": true
+    },
+    {
+      "id": "agent-relay",
+      "kind": "plugin",
+      "hosts": ["agy", "claude", "codex"],
+      "dependsOn": [],
+      "source": {
+        "repo": "haigeerlab/agent-relay",
+        "tag": "v0.8.0",
+        "commit": "064b48360b9389c375dc09cb564033d1eaf7c5f7"
+      },
+      "contract": {
+        "type": "interface_json",
+        "major": 2,
+        "minMinor": 14
+      },
+      "capabilities": ["cross_host_relay"],
+      "fallbackSkills": ["planning-and-task-breakdown"],
+      "fallbackAgents": [],
+      "optional": true
+    },
+    {
+      "id": "role-hub",
+      "kind": "plugin",
+      "hosts": ["agy", "claude", "codex"],
+      "dependsOn": [],
+      "source": {
+        "repo": "haigeerlab/role-hub",
+        "tag": "v0.1.0",
+        "commit": "5aa6f629c734d8fb75585bfa72d91a15a7eabdeb"
+      },
+      "contract": {
+        "type": "semver_range",
+        "minVersion": "0.1.0",
+        "maxExclusive": "1.0.0"
+      },
+      "capabilities": ["async_role_gateway"],
+      "fallbackSkills": ["planning-and-task-breakdown"],
+      "fallbackAgents": [],
+      "optional": true
+    }
+  ]
+}
