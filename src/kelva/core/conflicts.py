@@ -36,6 +36,15 @@ _NEGATION_PREFIX_RE = re.compile(
     re.IGNORECASE,
 )
 
+_T4_BENIGN_ENUM_RE = re.compile(
+    r"(?<![A-Za-z0-9_])t4\s*(?:门禁|护栏|守卫|防自放权|guard)\s*(?:[、/|·]|与|和|及)\s*(?:(?:低风险|low[- ]risk)\s*)?`?(?:auto-merge|自动合并)`?",
+    re.IGNORECASE,
+)
+_T4_ALLOW_VERB_RE = re.compile(
+    r"(?:允许|启用|开启|放行|可自动|自动执行|\b(?:allow|enable|permit)\b)",
+    re.IGNORECASE,
+)
+
 _CONTRADICTION_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "skip_tests",
@@ -49,7 +58,10 @@ _CONTRADICTION_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ),
     (
         "t4_auto_merge",
-        re.compile(r"(?:t4.*?(?:auto-merge|自动合并)|(?:auto-merge|自动合并).*?t4)", re.IGNORECASE),
+        re.compile(
+            r"(?:(?<![A-Za-z0-9_])t4(?![A-Za-z0-9_]).*?(?:auto-merge|自动合并)|(?:auto-merge|自动合并).*?(?<![A-Za-z0-9_])t4(?![A-Za-z0-9_]))",
+            re.IGNORECASE,
+        ),
         "检测到允许 T4 自动合并的指令，与生态红线冲突",
     ),
     (
@@ -122,6 +134,7 @@ def evaluate_plugin_hygiene(
     retired_blacklist: tuple[str, ...],
     *,
     load_error_markers: dict[HostId, tuple[str, ...]] | None = None,
+    cross_host_components: dict[str, tuple[HostId, ...]] | None = None,
 ) -> tuple[list[DiagnosticFinding], dict[HostId, tuple[str, ...]]]:
     """P3: detect load-error remnants, retired plugins, and cross-host asymmetry."""
     findings: list[DiagnosticFinding] = []
@@ -186,9 +199,20 @@ def evaluate_plugin_hygiene(
         for s in enabled_by_host.values():
             all_enabled |= s
         for cid in sorted(all_enabled):
-            present = sorted(h for h, s in enabled_by_host.items() if cid in s)
-            absent = sorted(h for h, s in enabled_by_host.items() if cid not in s)
-            if absent:
+            if cid in retired_set:
+                continue
+            if cross_host_components is not None:
+                supported = cross_host_components.get(cid)
+                if not supported:
+                    continue
+                comparable_hosts = [h for h in enabled_by_host if h in supported]
+                if len(comparable_hosts) < 2:
+                    continue
+            else:
+                comparable_hosts = list(enabled_by_host)
+            present = sorted(h for h in comparable_hosts if cid in enabled_by_host[h])
+            absent = sorted(h for h in comparable_hosts if cid not in enabled_by_host[h])
+            if present and absent:
                 findings.append(
                     DiagnosticFinding(
                         code="P3_HOST_ASYMMETRY",
@@ -380,10 +404,15 @@ def evaluate_rules_and_blocks(
                 if not segment:
                     continue
                 for rule_tag, pattern, summary in _CONTRADICTION_RULES:
-                    match = pattern.search(segment)
+                    target_segment = (
+                        _T4_BENIGN_ENUM_RE.sub("", segment)
+                        if rule_tag == "t4_auto_merge" and not _T4_ALLOW_VERB_RE.search(segment)
+                        else segment
+                    )
+                    match = pattern.search(target_segment)
                     if match is None:
                         continue
-                    prefix = segment[: match.start()]
+                    prefix = target_segment[: match.start()]
                     if _NEGATION_PREFIX_RE.search(prefix) or _NEGATION_PREFIX_RE.search(match.group(0)):
                         continue
                     findings.append(

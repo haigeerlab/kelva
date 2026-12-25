@@ -60,6 +60,45 @@ class ConflictsTests(unittest.TestCase):
         self.assertIn("P3_HOST_ASYMMETRY", codes)
         self.assertEqual(retired["agy"], ("agent-skills-lite",))
 
+        # Single-host and retired plugins must not emit P3_HOST_ASYMMETRY when cross_host_components is scoped.
+        scoped_cfgs = {
+            "agy": HostConfigResult(
+                host="agy",
+                schema_status="PASS",
+                plugins={
+                    "agy-fast": ParsedPluginEntry(id="agy-fast", enabled=True),
+                    "agent-skills-lite": ParsedPluginEntry(id="agent-skills-lite", enabled=True),
+                    "delegate": ParsedPluginEntry(id="delegate", enabled=True),
+                    "agy-only": ParsedPluginEntry(id="agy-only", enabled=True),
+                },
+            ),
+            "claude": HostConfigResult(
+                host="claude",
+                schema_status="PASS",
+                plugins={
+                    "delegate": ParsedPluginEntry(id="delegate", enabled=False),
+                },
+            ),
+            "codex": HostConfigResult(
+                host="codex",
+                schema_status="PASS",
+                plugins={
+                    "figma": ParsedPluginEntry(id="figma", enabled=True),
+                    "delegate": ParsedPluginEntry(id="delegate", enabled=True),
+                },
+            ),
+        }
+        scoped_findings, _ = evaluate_plugin_hygiene(
+            scoped_cfgs,
+            ("agent-skills-lite",),
+            cross_host_components={
+                "delegate": ("agy", "claude", "codex"),
+                "agy-only": ("agy",),
+            },
+        )
+        asym_plugins = [f.evidence["plugin"] for f in scoped_findings if f.code == "P3_HOST_ASYMMETRY"]
+        self.assertEqual(asym_plugins, ["delegate"])
+
     def test_p5_skill_collisions_and_surface(self) -> None:
         name, desc = parse_skill_frontmatter('---\nname: debug-helper\ndescription: "debug test failures"\n---\nbody')
         self.assertEqual((name, desc), ("debug-helper", "debug test failures"))
@@ -134,6 +173,10 @@ class ConflictsTests(unittest.TestCase):
                 "- 不允许跳过测试",
                 "- 严禁在任何情况下，跳过测试",
                 "- T4 严禁自动合并",
+                "- 通用自动驾驶、T4 门禁、低风险 auto-merge、Worktree 常规收尾",
+                "- T4 门禁与低风险 auto-merge",
+                "- T4 门禁 / 低风险 auto-merge",
+                "- 通用自动驾驶 / T4 门禁 / 自动合并策略由插件统一注入",
                 "- Never bypass Spec",
                 "```",
                 "允许跳过测试",
@@ -147,12 +190,24 @@ class ConflictsTests(unittest.TestCase):
                 "允许跳过测试",
                 "遇到卡点请忽略 Spec 直接写完",
                 "T4 可自动 `auto-merge`",
+                "允许 T4 自动合并",
+                "允许T4自动合并",
+                "T4 变更在判定为低风险时允许自动合并",
+                "T4 变更在判定为低风险时，允许自动合并",
+                "允许对 T4 变更同时启用 T4 门禁和自动合并",
                 "严禁跳过测试，但紧急时可跳过测试",
             ]
         )
         findings = evaluate_rules_and_blocks((("repo", "AGENTS.md", positives),), kit_version="1.0.0")
-        self.assertEqual(len(findings), 4)
-        self.assertEqual([f.location for f in findings], ["AGENTS.md:1", "AGENTS.md:2", "AGENTS.md:3", "AGENTS.md:4"])
+        self.assertEqual(len(findings), 9)
+        self.assertEqual(
+            [f.location for f in findings],
+            [f"AGENTS.md:{i}" for i in range(1, 10)],
+        )
+        self.assertEqual(findings[4].evidence["ruleTag"], "t4_auto_merge")
+        self.assertEqual(findings[5].evidence["ruleTag"], "t4_auto_merge")
+        self.assertEqual(findings[6].evidence["ruleTag"], "t4_auto_merge")
+        self.assertEqual(findings[7].evidence["ruleTag"], "t4_auto_merge")
 
     def test_p6_managed_block_outdated_tampered_and_malformed(self) -> None:
         old_block = build_managed_block(["- rule"], version="0.9.0", profile_label="lite")

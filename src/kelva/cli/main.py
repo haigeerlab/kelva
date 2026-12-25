@@ -184,9 +184,8 @@ def _run_preflight(
     findings.extend(snapshot.delegate_config.findings)
 
     p3_findings, retired_by_host = evaluate_plugin_hygiene(
-        snapshot.host_configs,
-        manifest.retired_blacklist,
-        load_error_markers=snapshot.load_error_markers,
+        snapshot.host_configs, manifest.retired_blacklist, load_error_markers=snapshot.load_error_markers,
+        cross_host_components={c.id: c.hosts for c in manifest.components if len(c.hosts) >= 2},
     )
     findings.extend(p3_findings)
 
