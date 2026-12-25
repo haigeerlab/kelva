@@ -227,6 +227,41 @@ class DoctorCliTests(unittest.TestCase):
             for token in forbidden_tokens:
                 self.assertNotIn(token, stderr_t, msg=missing_repo)
 
+    def test_single_host_plugins_and_t4_enumeration_no_false_positive(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp:
+            home = Path(home_tmp)
+            agy_cfg = home / ".gemini/config/config.json"
+            agy_cfg.parent.mkdir(parents=True)
+            agy_cfg.write_text(
+                json.dumps({"plugins": {"agy-fast": {"enabled": True}, "delegate": {"enabled": True}}}),
+                encoding="utf-8",
+            )
+            claude_cfg = home / ".claude/settings.json"
+            claude_cfg.parent.mkdir(parents=True)
+            claude_cfg.write_text(
+                json.dumps({"enabledPlugins": {"delegate": True}}),
+                encoding="utf-8",
+            )
+            codex_cfg = home / ".codex/config.toml"
+            codex_cfg.parent.mkdir(parents=True)
+            codex_cfg.write_text(
+                '[plugins."box"]\nenabled = true\n[plugins."delegate"]\nenabled = true\n',
+                encoding="utf-8",
+            )
+            gem_md = home / ".gemini/GEMINI.md"
+            gem_md.write_text("- 通用自动驾驶、T4 门禁、低风险 auto-merge\n", encoding="utf-8")
+
+            code_ok, stdout_ok, stderr_ok = _run_doctor(["--home", str(home), "--json"])
+            self.assertEqual(code_ok, EXIT_OK, msg=stderr_ok + stdout_ok)
+            self.assertEqual(json.loads(stdout_ok)["severity"], "GREEN_OK")
+
+            # Missing cross-host component `delegate` on claude still reports P3_HOST_ASYMMETRY.
+            claude_cfg.write_text(json.dumps({"enabledPlugins": {"delegate": False}}), encoding="utf-8")
+            code_asym, stdout_asym, _ = _run_doctor(["--home", str(home), "--json"])
+            self.assertEqual(code_asym, EXIT_CONFLICT_OR_FAIL)
+            asym = [f for f in json.loads(stdout_asym)["findings"] if f["code"] == "P3_HOST_ASYMMETRY"]
+            self.assertEqual([f["evidence"]["plugin"] for f in asym], ["delegate"])
+
 
 if __name__ == "__main__":
     unittest.main()
