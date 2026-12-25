@@ -61,8 +61,12 @@
       ]
     },
     "security": {
-      "status": "deferred",
-      "enableAtModule": "tx-installer"
+      "status": "enabled",
+      "command": [
+        "python3",
+        "-B",
+        "scripts/check_security.py"
+      ]
     }
   },
   "exemptions": []

@@ -14,6 +14,22 @@ HostSchemaStatus = Literal["PASS", "FAIL", "OPTIONAL", "BLOCKED"]
 BlockStatus = Literal["ABSENT", "CLEAN", "TAMPERED", "MALFORMED"]
 ComponentKind = Literal["plugin", "cli", "upstream"]
 ContractType = Literal["interface_json", "semver_range"]
+TxState = Literal[
+    "INIT",
+    "PREFLIGHT",
+    "SNAPSHOT_CREATED",
+    "APPLYING",
+    "VERIFYING",
+    "COMMITTED",
+    "AUTO_ROLLING_BACK",
+    "ROLLED_BACK",
+    "ROLLBACK_FAILED_MANUAL_RECOVERY",
+    "MANUAL_ROLLING_BACK",
+]
+Strategy = Literal["A", "B", "C", "D", "reconcile", "uninstall"]
+TxScope = Literal["global", "repo"]
+PluginPresence = Literal["absent", "disabled", "enabled"]
+PluginActionKind = Literal["enable", "disable"]
 
 HOST_IDS: tuple[HostId, ...] = ("agy", "claude", "codex")
 PROFILE_IDS: tuple[ProfileId, ...] = ("lite", "standard", "full")
@@ -207,3 +223,245 @@ class DoctorReport:
             "surfaceSummary": dict(self.surface_summary),
             "manualAuthChecklist": list(self.manual_auth_checklist),
         }
+
+
+@dataclass(frozen=True)
+class FileChangePlan:
+    logical_path: str
+    existed_before: bool
+    before_content: str
+    after_content: str
+    diff: str
+    is_repo_scoped: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "logicalPath": self.logical_path,
+            "existedBefore": self.existed_before,
+            "changed": self.before_content != self.after_content,
+            "unifiedDiff": self.diff,
+        }
+
+
+@dataclass(frozen=True)
+class PluginActionPlan:
+    host: HostId
+    plugin: str
+    action: PluginActionKind
+    before: PluginPresence
+    after: PluginPresence
+    required_for_strategy: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "host": self.host,
+            "plugin": self.plugin,
+            "action": self.action,
+            "before": self.before,
+            "after": self.after,
+            "requiredForStrategy": self.required_for_strategy,
+        }
+
+
+@dataclass(frozen=True)
+class TxPlan:
+    action: str
+    scope: TxScope
+    strategy: Strategy
+    exit_code: int
+    proceed: bool
+    reason_code: str | None
+    message: str
+    file_changes: tuple[FileChangePlan, ...] = ()
+    plugin_actions: tuple[PluginActionPlan, ...] = ()
+    still_enabled_plugins: tuple[str, ...] = ()
+    requires_confirm: bool = False
+
+    @property
+    def has_changes(self) -> bool:
+        return any(f.before_content != f.after_content for f in self.file_changes) or bool(self.plugin_actions)
+
+    def to_dict(self) -> dict[str, Any]:
+        changed_paths = [f.logical_path for f in self.file_changes if f.before_content != f.after_content]
+        diffs = {f.logical_path: f.diff for f in self.file_changes if f.diff}
+        payload: dict[str, Any] = {
+            "schema": "kelva.tx_plan/v1",
+            "action": self.action,
+            "scope": self.scope,
+            "strategy": self.strategy,
+            "exitCode": self.exit_code,
+            "proceed": self.proceed,
+            "message": self.message,
+            "changedPaths": changed_paths,
+            "unifiedDiff": diffs,
+            "pluginActions": [a.to_dict() for a in self.plugin_actions],
+        }
+        if self.reason_code is not None:
+            payload["errorCode"] = self.reason_code
+        if self.still_enabled_plugins:
+            payload["stillEnabledPlugins"] = list(self.still_enabled_plugins)
+        return payload
+
+
+@dataclass(frozen=True)
+class TxFileRecord:
+    logical_path: str
+    existed_before: bool
+    mode: str
+    before_sha256: str | None
+    after_sha256: str | None
+    backup_rel_path: str | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "logicalPath": self.logical_path,
+            "existedBefore": self.existed_before,
+            "mode": self.mode,
+            "beforeSha256": self.before_sha256,
+            "afterSha256": self.after_sha256,
+            "backupRelPath": self.backup_rel_path,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> TxFileRecord:
+        return cls(
+            logical_path=str(raw["logicalPath"]),
+            existed_before=bool(raw["existedBefore"]),
+            mode=str(raw["mode"]),
+            before_sha256=str(raw["beforeSha256"]) if raw.get("beforeSha256") is not None else None,
+            after_sha256=str(raw["afterSha256"]) if raw.get("afterSha256") is not None else None,
+            backup_rel_path=str(raw["backupRelPath"]) if raw.get("backupRelPath") is not None else None,
+        )
+
+
+@dataclass(frozen=True)
+class PluginTransitionRecord:
+    host: HostId
+    plugin: str
+    before: PluginPresence
+    after: PluginPresence
+    method: str = "cli"
+    intent_recorded: bool = False
+    confirmed: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "host": self.host,
+            "plugin": self.plugin,
+            "before": self.before,
+            "after": self.after,
+            "method": self.method,
+            "intentRecorded": self.intent_recorded,
+            "confirmed": self.confirmed,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> PluginTransitionRecord:
+        host_raw = str(raw["host"])
+        host: HostId = "agy" if host_raw == "agy" else ("claude" if host_raw == "claude" else "codex")
+        bef_raw = str(raw["before"])
+        before: PluginPresence = "enabled" if bef_raw == "enabled" else ("disabled" if bef_raw == "disabled" else "absent")
+        aft_raw = str(raw["after"])
+        after: PluginPresence = "enabled" if aft_raw == "enabled" else ("disabled" if aft_raw == "disabled" else "absent")
+        return cls(
+            host=host,
+            plugin=str(raw["plugin"]),
+            before=before,
+            after=after,
+            method=str(raw.get("method", "cli")),
+            intent_recorded=bool(raw.get("intentRecorded", False)),
+            confirmed=bool(raw.get("confirmed", False)),
+        )
+
+
+@dataclass(frozen=True)
+class TxManifest:
+    tx_id: str
+    scope: TxScope
+    strategy: Strategy
+    state: TxState
+    exit_code: int
+    created_at: str
+    files: tuple[TxFileRecord, ...] = ()
+    plugin_transitions: tuple[PluginTransitionRecord, ...] = ()
+    skipped_actions: tuple[dict[str, str], ...] = ()
+    exclude_entries_added: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema": "kelva.tx_manifest/v1",
+            "txId": self.tx_id,
+            "scope": self.scope,
+            "strategy": self.strategy,
+            "state": self.state,
+            "exitCode": self.exit_code,
+            "createdAt": self.created_at,
+            "files": [f.to_dict() for f in self.files],
+            "pluginTransitions": [p.to_dict() for p in self.plugin_transitions],
+            "skippedActions": [dict(item) for item in self.skipped_actions],
+            "excludeEntriesAdded": list(self.exclude_entries_added),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> TxManifest:
+        scope_raw = raw.get("scope")
+        if scope_raw == "repo":
+            scope: TxScope = "repo"
+        elif scope_raw == "global":
+            scope = "global"
+        else:
+            raise ValueError(f"Invalid transaction scope: {scope_raw!r}")
+
+        strat_raw = raw.get("strategy")
+        strategy: Strategy
+        if strat_raw == "A":
+            strategy = "A"
+        elif strat_raw == "B":
+            strategy = "B"
+        elif strat_raw == "C":
+            strategy = "C"
+        elif strat_raw == "D":
+            strategy = "D"
+        elif strat_raw == "reconcile":
+            strategy = "reconcile"
+        elif strat_raw == "uninstall":
+            strategy = "uninstall"
+        else:
+            raise ValueError(f"Invalid transaction strategy: {strat_raw!r}")
+
+        state_raw = raw.get("state")
+        valid_states: dict[str, TxState] = {
+            "INIT": "INIT",
+            "PREFLIGHT": "PREFLIGHT",
+            "SNAPSHOT_CREATED": "SNAPSHOT_CREATED",
+            "APPLYING": "APPLYING",
+            "VERIFYING": "VERIFYING",
+            "COMMITTED": "COMMITTED",
+            "AUTO_ROLLING_BACK": "AUTO_ROLLING_BACK",
+            "ROLLED_BACK": "ROLLED_BACK",
+            "ROLLBACK_FAILED_MANUAL_RECOVERY": "ROLLBACK_FAILED_MANUAL_RECOVERY",
+            "MANUAL_ROLLING_BACK": "MANUAL_ROLLING_BACK",
+        }
+        if not isinstance(state_raw, str) or state_raw not in valid_states:
+            raise ValueError(f"Invalid transaction state: {state_raw!r}")
+        state: TxState = valid_states[state_raw]
+        files = tuple(TxFileRecord.from_dict(item) for item in raw.get("files", []))
+        transitions = tuple(PluginTransitionRecord.from_dict(item) for item in raw.get("pluginTransitions", []))
+        skipped = tuple(
+            {str(k): str(v) for k, v in item.items()}
+            for item in raw.get("skippedActions", [])
+            if isinstance(item, dict)
+        )
+        excluded = tuple(str(x) for x in raw.get("excludeEntriesAdded", []))
+        return cls(
+            tx_id=str(raw["txId"]),
+            scope=scope,
+            strategy=strategy,
+            state=state,
+            exit_code=int(raw.get("exitCode", 0)),
+            created_at=str(raw.get("createdAt", "")),
+            files=files,
+            plugin_transitions=transitions,
+            skipped_actions=skipped,
+            exclude_entries_added=excluded,
+        )

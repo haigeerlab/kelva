@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import stat
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
@@ -108,13 +111,13 @@ def safe_resolve_under(root: Path, candidate: Path, *, allow_missing: bool = Fal
 
 
 def safe_read_text(root: Path, candidate: Path) -> str | None:
-    """Read UTF-8 text if candidate exists safely under root; return None when absent."""
+    """Read UTF-8 text preserving original line endings if candidate exists safely under root."""
     if not candidate.exists() and not candidate.is_symlink():
         return None
     resolved = safe_resolve_under(root, candidate, allow_missing=False)
     if not resolved.is_file():
         return None
-    return resolved.read_text(encoding="utf-8", errors="replace")
+    return resolved.read_bytes().decode("utf-8", errors="replace")
 
 
 def safe_iter_children(root: Path, base: Path) -> list[Path]:
@@ -129,3 +132,158 @@ def safe_iter_children(root: Path, base: Path) -> list[Path]:
         resolved_entry = safe_resolve_under(root, entry, allow_missing=False)
         children.append(resolved_entry)
     return children
+
+
+def sha256_bytes(data: bytes) -> str:
+    """Return full 64-char lowercase hex SHA-256 of raw bytes."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(root: Path, candidate: Path) -> str | None:
+    """Return SHA-256 digest of a regular file strictly inside root, or None if absent."""
+    if not candidate.exists() and not candidate.is_symlink():
+        return None
+    resolved = safe_resolve_under(root, candidate, allow_missing=False)
+    if not resolved.is_file():
+        return None
+    return sha256_bytes(resolved.read_bytes())
+
+
+def _fsync_dir(dir_path: Path) -> None:
+    try:
+        dir_fd = os.open(str(dir_path), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(dir_fd)
+    except OSError:
+        pass
+    finally:
+        os.close(dir_fd)
+
+
+def refuse_if_symlink_target(root: Path, candidate: Path) -> Path:
+    """Verify parent stays inside root and reject symlink targets (fail-closed)."""
+    if candidate.is_symlink():
+        raise KelvaError(
+            "FS_SYMLINK_REFUSED_WRITE",
+            "Refusing to write through a symlinked rule file (fail-closed)",
+            exit_code=EXIT_BLOCK_OR_PROTOCOL,
+        )
+    parent_resolved = safe_resolve_under(root, candidate.parent, allow_missing=True)
+    root_resolved = root.resolve(strict=False)
+    if not parent_resolved.is_relative_to(root_resolved):
+        raise KelvaError(
+            "FS_SYMLINK_REFUSED_WRITE",
+            "Parent directory escapes boundary root",
+            exit_code=EXIT_BLOCK_OR_PROTOCOL,
+        )
+    return parent_resolved / candidate.name
+
+
+def atomic_write_text(
+    root: Path,
+    target: Path,
+    content: str,
+    *,
+    default_mode: int = 0o644,
+    dir_mode: int = 0o755,
+) -> tuple[str, str]:
+    """Atomically write UTF-8 text via temp + fsync + copymode + replace + dir fsync.
+
+    Returns (mode_octal_str, written_sha256). Refuses symlink targets fail-closed.
+    """
+    safe_target = refuse_if_symlink_target(root, target)
+    parent = safe_target.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    if dir_mode != 0o755:
+        os.chmod(parent, dir_mode)
+
+    if safe_target.exists():
+        mode = stat.S_IMODE(safe_target.stat().st_mode)
+    else:
+        mode = default_mode
+
+    data = content.encode("utf-8")
+    expected_sha = sha256_bytes(data)
+
+    fd, tmp_name = tempfile.mkstemp(prefix=".kelva-tmp-", dir=str(parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, safe_target)
+        _fsync_dir(parent)
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
+
+    actual_sha = sha256_bytes(safe_target.read_bytes())
+    if actual_sha != expected_sha:
+        raise KelvaError(
+            "TX_VERIFY_FAILED",
+            "Post-write SHA-256 verification mismatch",
+            exit_code=EXIT_BLOCK_OR_PROTOCOL,
+        )
+    return oct(mode), actual_sha
+
+
+def atomic_write_bytes(
+    root: Path,
+    target: Path,
+    data: bytes,
+    *,
+    mode: int = 0o600,
+    dir_mode: int = 0o700,
+) -> str:
+    """Atomically write raw bytes (used for backups restoring exact original bytes)."""
+    safe_target = refuse_if_symlink_target(root, target)
+    parent = safe_target.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    if dir_mode != 0o755:
+        os.chmod(parent, dir_mode)
+
+    expected_sha = sha256_bytes(data)
+    fd, tmp_name = tempfile.mkstemp(prefix=".kelva-tmp-", dir=str(parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, safe_target)
+        _fsync_dir(parent)
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
+
+    actual_sha = sha256_bytes(safe_target.read_bytes())
+    if actual_sha != expected_sha:
+        raise KelvaError(
+            "TX_VERIFY_FAILED",
+            "Post-write SHA-256 verification mismatch",
+            exit_code=EXIT_BLOCK_OR_PROTOCOL,
+        )
+    return actual_sha
+
+
+def safe_unlink_file(root: Path, target: Path) -> None:
+    """Remove a non-symlink file strictly contained under root."""
+    if not target.exists() and not target.is_symlink():
+        return
+    safe_target = refuse_if_symlink_target(root, target)
+    if safe_target.exists():
+        safe_target.unlink()
+        _fsync_dir(safe_target.parent)
