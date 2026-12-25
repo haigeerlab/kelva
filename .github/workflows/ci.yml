@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  test:
+    name: test (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      GIT_CONFIG_COUNT: '2'
+      GIT_CONFIG_KEY_0: maintenance.auto
+      GIT_CONFIG_VALUE_0: 'false'
+      GIT_CONFIG_KEY_1: gc.auto
+      GIT_CONFIG_VALUE_1: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install coverage (CI measurement only)
+        run: python3 -m pip install --no-cache-dir "coverage==7.16.2"
+      - name: Run full test suite and core branch coverage
+        run: |
+          python3 --version
+          python3 -B -m unittest discover -s tests -t . -v
+          coverage run --branch --source=src/kelva/core -m unittest discover -s tests/unit -t .
+          coverage report -m --fail-under=95
+          rm -f .coverage
+      - name: Validate official manifest and run isolated sandbox suite
+        run: |
+          PYTHONPATH=src python3 -B -m kelva manifest validate --json
+          bash scripts/vm-verify/verify-container.sh --local-sandbox
+      - name: Working tree still clean
+        run: test -z "$(git status --porcelain)"
+
+  lint-and-security:
+    name: lint-and-security
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      GIT_CONFIG_COUNT: '2'
+      GIT_CONFIG_KEY_0: maintenance.auto
+      GIT_CONFIG_VALUE_0: 'false'
+      GIT_CONFIG_KEY_1: gc.auto
+      GIT_CONFIG_VALUE_1: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.10"
+      - name: Install ruff (CI check only)
+        run: python3 -m pip install --no-cache-dir "ruff==0.17.7"
+      - name: Run ruff, security gate, and CLI help check
+        run: |
+          ruff check --target-version py310 src tests scripts
+          python3 -B scripts/check_security.py
+          PYTHONPATH=src python3 -B -m kelva --help
+      - name: Working tree still clean
+        run: test -z "$(git status --porcelain)"
+
+  ci-required:
+    name: CI required
+    if: always()
+    needs: [test, lint-and-security]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Every CI job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          printf '%s' "$NEEDS" | python3 -c '
+          import json, sys
+          bad = {job: r["result"] for job, r in json.load(sys.stdin).items() if r["result"] not in ("success", "skipped")}
+          print(bad or "all CI jobs succeeded")
+          sys.exit(1 if bad else 0)'
