@@ -353,7 +353,7 @@ class TxInstallerCliTests(unittest.TestCase):
             from kelva.adapters.tx_store import execute_tx_plan
             from kelva.core.models import FileChangePlan, TxPlan
 
-            roots = resolve_roots(home_arg=str(home))
+            roots = resolve_roots(home_arg=str(home), env={})
             stale_plan = TxPlan(
                 action="install",
                 scope="repo",
