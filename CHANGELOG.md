@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.2.2 - 2026-12-26
+
+### Changed
+- （#20）更新默认清单的三个组件版本及锁定提交。Autopilot 升至 `v0.2.3`，Spec Guard 升至 `v0.111.2`，Role Hub 升至 `v0.1.11`。其余五个组件保持不变。
+
+升级 Kelva 后可用 `kelva upgrade --dry-run` 预览已纳管插件的变更。Role Hub 仍需按提示手工安装。
+
 ## 1.2.1 - 2026-12-26
 
 ### Fixed
