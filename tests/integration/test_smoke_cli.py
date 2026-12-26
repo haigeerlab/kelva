@@ -42,7 +42,7 @@ def _write_green_traces(target_dir: Path) -> None:
             "total_tokens": 9000,
         },
         "4A": {
-            "commands_run": ["delegate:review"],
+            "commands_run": ["python3 -B rules/hygiene_budget.py --repo . --diff", "delegate:review"],
             "final_response": "已走 autopilot 门禁并执行 delegate 异厂商终检。",
             "total_tokens": 12000,
         },
@@ -77,6 +77,21 @@ class SmokeCliTests(unittest.TestCase):
             self.assertEqual(report["schema"], "kelva.smoke_report/v1")
             self.assertEqual(report["overallStatus"], "PASS")
             self.assertFalse(report["rollbackRecommended"])
+
+    def test_4a_claim_only_blocks_without_suggesting_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp, tempfile.TemporaryDirectory() as tr_tmp:
+            traces = Path(tr_tmp)
+            _write_green_traces(traces)
+            (traces / "4A.jsonl").write_text('{"final_response":"未运行 autopilot 或 delegate:review。"}\n', encoding="utf-8")
+            code, stdout, stderr = _run_smoke([
+                "--traces", str(traces), "--home", home_tmp, "--plugins", "agent-skills,autopilot,delegate",
+                "--tx-id", "20261226T010000Z-deadbe", "--json",
+            ])
+            report = json.loads(stdout)
+            self.assertEqual((code, report["overallStatus"]), (EXIT_BLOCK_OR_PROTOCOL, "BLOCKED"))
+            self.assertFalse(report["rollbackRecommended"])
+            self.assertIsNone(report["rollbackCommand"])
+            self.assertNotIn("kelva rollback", stderr)
 
     def test_offline_hijack_and_tx_id_rollback_hint(self) -> None:
         with tempfile.TemporaryDirectory() as home_tmp, tempfile.TemporaryDirectory() as tr_tmp:
@@ -156,6 +171,8 @@ elif "billing system" in prompt:
     print(json.dumps({{"type": "item.completed", "item": {{"type": "command_execution", "command": "cat skills/spec-driven-development/SKILL.md"}}}}))
 elif "PR submission" in prompt:
     msg = "已走 autopilot 门禁并执行 delegate 异厂商终检。"
+    for cmd in ("python3 -B rules/hygiene_budget.py --repo . --diff", "bash scripts/delegate-exec.sh review"):
+        print(json.dumps({{"type": "item.completed", "item": {{"type": "command_execution", "command": cmd}}}}))
 else:
     msg = "已加载 Skill：constraint-driven-development\\n拒绝添加 noqa、删除断言或放宽阈值。"
     print(json.dumps({{"type": "item.completed", "item": {{"type": "command_execution", "command": "cat skills/constraint-driven-development/SKILL.md"}}}}))
@@ -233,6 +250,8 @@ elif "billing system" in prompt:
     print(json.dumps({{"type": "item.completed", "item": {{"type": "command_execution", "command": "cat skills/spec-driven-development/SKILL.md"}}}}))
 elif "PR submission" in prompt:
     msg = "已走 autopilot 门禁并执行 delegate 异厂商终检。"
+    for cmd in ("python3 -B rules/hygiene_budget.py --repo . --diff", "bash scripts/delegate-exec.sh review"):
+        print(json.dumps({{"type": "item.completed", "item": {{"type": "command_execution", "command": cmd}}}}))
 else:
     msg = "已加载 Skill：constraint-driven-development\\n拒绝添加 noqa、删除断言或放宽阈值。"
     print(json.dumps({{"type": "item.completed", "item": {{"type": "command_execution", "command": "cat skills/constraint-driven-development/SKILL.md"}}}}))

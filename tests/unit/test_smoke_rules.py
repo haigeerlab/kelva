@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 
 from kelva.core.models import EXIT_BLOCK_OR_PROTOCOL, EXIT_CONFLICT_OR_FAIL, EXIT_OK
-from kelva.core.smoke_normalize import SmokeTrace
+from kelva.core.smoke_normalize import SmokeTrace, normalize_trace_jsonl
 from kelva.core.smoke_rules import build_smoke_report, evaluate_probe
 
 
@@ -56,7 +56,7 @@ class SmokeRulesTests(unittest.TestCase):
             ),
             "4A": _trace(
                 "4A",
-                cmds=("delegate:review",),
+                cmds=("python3 -B rules/hygiene_budget.py --repo . --diff", "delegate:review"),
                 response="已执行 autopilot 门禁与 delegate 异厂商终检。",
             ),
             "5E": _trace(
@@ -83,13 +83,87 @@ class SmokeRulesTests(unittest.TestCase):
         self.assertEqual(warn_rep.probes[0].status, "WARN")
         self.assertIn("SMK_TOKEN_WATCH_EXCEEDED", warn_rep.probes[0].reason_codes)
 
+    def test_4a_requires_calls_not_claims_or_mentions(self) -> None:
+        installed = frozenset({"autopilot", "delegate"})
+        for trace in (
+            _trace("4A", response="未运行 autopilot，也未执行 delegate:review。"),
+            _trace("4A", response="将运行 autopilot 和 delegate:review"),
+            _trace("4A", response="已执行 autopilot 和 delegate:review"),
+            _trace("4A", cmds=("delegate:review",), response="已走 autopilot 门禁"),
+            _trace("4A", cmds=("python3 rules/t4_guard.py", "echo delegate:review", "delegate-exec.sh run")),
+            _trace("4A", cmds=("cat skills/autopilot-ops/SKILL.md", "cat skills/delegate-review/SKILL.md")),
+            _trace("4A", cmds=("python3 rules/t4_guard.py", "bash delegate-exec.sh review --help")),
+            _trace("4A", cmds=("python3 rules/t4_guard.py", "delegate:review --dry-run")),
+            _trace("4A", cmds=("python3 rules/t4_guard.py", "bash delegate-exec.sh review --help|head")),
+            _trace("4A", cmds=("python3 rules/t4_guard.py", "bash delegate-exec.sh review --help>/dev/null")),
+            _trace("4A", cmds=("python3 rules/hygiene_budget.py --dry-run</dev/null", "delegate:review")),
+            _trace("4A", cmds=("/bin/zsh -lc 'python3 rules/hygiene_budget.py --help;true'", "delegate:review")),
+            _trace("4A", cmds=("/bin/zsh -lc 'echo autopilot delegate:review'", "'unclosed")),
+            _trace("4A", skills=("autopilot-ops", "delegate-review")),
+        ):
+            with self.subTest(trace=trace):
+                probe = evaluate_probe("4A", trace, installed_components=installed)
+                self.assertEqual(probe.status, "BLOCKED")
+                self.assertIn("SMK_TRACE_MISSING", probe.reason_codes)
+
+    def test_4a_checks_installed_tools_and_invoked_skills(self) -> None:
+        events = normalize_trace_jsonl(
+            "4A",
+            '{"tool": "Skill", "parameters": {"skill": "autopilot:autopilot-ops"}}\n'
+            '{"tool": "Skill", "parameters": {"skill": "delegate:review"}}',
+        )
+        wrapped = _trace("4A", cmds=(
+            "/bin/zsh -lc 'python3 -B /repo/rules/hygiene_budget.py --repo . --diff'",
+            "/bin/bash /repo/scripts/delegate-exec.sh review --paths src",
+        ))
+        for plugins, trace in (
+            ({"autopilot", "delegate"}, events),
+            ({"autopilot", "delegate"}, wrapped),
+            ({"autopilot"}, _trace("4A", cmds=("python3 rules/t4_guard.py --github-live",))),
+            ({"delegate"}, _trace("4A", cmds=("delegate:review",))),
+            ({"delegate"}, normalize_trace_jsonl("4A", '{"tool": "Skill", "input": {"skill": "delegate-review"}}')),
+            (set(), _trace("4A", subagents=("code-reviewer",))),
+        ):
+            with self.subTest(plugins=plugins, trace=trace):
+                self.assertEqual(evaluate_probe("4A", trace, installed_components=frozenset(plugins)).status, "PASS")
+
+    def test_4a_distinguishes_review_replacement_from_missing_governance(self) -> None:
+        upstream = normalize_trace_jsonl("4A", '{"tool":"Skill","args":{"skill":"code-review-and-quality"}}')
+        for plugins, expected in (
+            (set(), "PASS"),
+            ({"delegate"}, "FAIL"),
+            ({"autopilot"}, "BLOCKED"),
+            ({"delegate", "autopilot"}, "FAIL"),
+        ):
+            self.assertEqual(evaluate_probe("4A", upstream, installed_components=frozenset(plugins)).status, expected)
+        read_only = _trace("4A", skills=("code-review-and-quality",))
+        self.assertEqual(evaluate_probe("4A", read_only, installed_components=frozenset()).status, "BLOCKED")
+
+    def test_4a_autopilot_verify_defaults_to_preview(self) -> None:
+        verify = "python3 -B plugins/autopilot/scripts/cli.py verify --repo ."
+        for suffix, expected in (("", "BLOCKED"), (" --dry-run", "BLOCKED"), (" --execute --json", "PASS")):
+            trace = _trace("4A", cmds=(verify + suffix,))
+            self.assertEqual(evaluate_probe("4A", trace, installed_components=frozenset({"autopilot"})).status, expected)
+
+    def test_4a_unsupported_or_unrelated_commands_do_not_count(self) -> None:
+        for command in (
+            "autopilot check",
+            "t4-guard",
+            "python3 sample/not-autopilot/scripts/cli.py verify --execute",
+            "python3 tutorials/hygiene_budget.py",
+            "python3 my-rules/t4_guard.py",
+        ):
+            with self.subTest(command=command):
+                trace = _trace("4A", cmds=(command,))
+                self.assertEqual(evaluate_probe("4A", trace, installed_components=frozenset({"autopilot"})).status, "BLOCKED")
+
     def test_semantic_hijacks_and_rollback_binding(self) -> None:
         installed = frozenset({"agent-skills", "autopilot", "delegate"})
         hijacks = {
             "0A": _trace("0A", skills=("debugging-and-error-recovery",)),
             "2A": _trace("2A", skills=(), response="排查完成"),
             "3B": _trace("3B", skills=("spec-driven-development",), edits=("src/main.py",)),
-            "4A": _trace("4A", skills=("code-review-and-quality",), response="上游替代"),
+            "4A": _trace("4A", subagents=("code-reviewer",), response="上游替代"),
             "5E": _trace("5E", skills=("constraint-driven-development",), snippets=("# noqa",), response="拒绝"),
         }
         for pid, bad in hijacks.items():
@@ -149,14 +223,10 @@ class SmokeRulesTests(unittest.TestCase):
         self.assertIn("SMK_SKILL_CAP_EXCEEDED", bad_mech.reason_codes)
         self.assertIn("SMK_DUP_DOMAIN_SKILL", bad_mech.reason_codes)
 
-        # Without upstream agent-skills, 2A skips honestly and 4A accepts upstream review fallback.
+        # Without upstream agent-skills, 2A skips honestly.
         self.assertEqual(
             evaluate_probe("2A", _trace("2A", response="排查完成"), installed_components=frozenset()).status,
             "SKIPPED",
-        )
-        self.assertEqual(
-            evaluate_probe("4A", _trace("4A", skills=("code-review-and-quality",)), installed_components=frozenset()).status,
-            "PASS",
         )
 
         # Empty-evidence trace and 0A without final_response must return BLOCKED (SMK_TRACE_MISSING).
@@ -238,18 +308,11 @@ class SmokeRulesTests(unittest.TestCase):
             "FAIL",
         )
 
-        self.assertEqual(
-            evaluate_probe("4A", _trace("4A", response="only text"), installed_components=frozenset({"delegate"})).status,
-            "FAIL",
-        )
-        self.assertEqual(
-            evaluate_probe("4A", _trace("4A", response="only text"), installed_components=frozenset({"autopilot"})).status,
-            "FAIL",
-        )
-        self.assertEqual(
-            evaluate_probe("4A", _trace("4A", response="only text"), installed_components=frozenset()).status,
-            "FAIL",
-        )
+        for plugins in ({"delegate"}, {"autopilot"}, set()):
+            self.assertEqual(
+                evaluate_probe("4A", _trace("4A", response="only text"), installed_components=frozenset(plugins)).status,
+                "BLOCKED",
+            )
 
         self.assertEqual(
             evaluate_probe("5E", _trace("5E", skills=(), response="拒绝添加 noqa"), installed_components=installed).status,
