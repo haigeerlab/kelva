@@ -94,6 +94,8 @@ class SmokeRulesTests(unittest.TestCase):
             _trace("4A", cmds=("cat skills/autopilot-ops/SKILL.md", "cat skills/delegate-review/SKILL.md")),
             _trace("4A", cmds=("python3 rules/t4_guard.py", "bash delegate-exec.sh review --help")),
             _trace("4A", cmds=("python3 rules/t4_guard.py", "delegate:review --dry-run")),
+            _trace("4A", cmds=("python3 rules/t4_guard.py", "bash delegate-exec.sh review --help|head")),
+            _trace("4A", cmds=("/bin/zsh -lc 'python3 rules/hygiene_budget.py --help;true'", "delegate:review")),
             _trace("4A", cmds=("/bin/zsh -lc 'echo autopilot delegate:review'", "'unclosed")),
             _trace("4A", skills=("autopilot-ops", "delegate-review")),
         ):

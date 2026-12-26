@@ -59,13 +59,18 @@ _WAIT_NEGATION_PREFIX_RE = re.compile(
 def _gate_command(command: str) -> str | None:
     """Recognize direct calls and the shell wrapper in Codex command events."""
     shells = {"sh", "bash", "zsh"}
+    def tokens(text: str) -> list[str]:
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        return list(lexer)
+
     try:
-        args = shlex.split(command, comments=True)
+        args = tokens(command)
         if len(args) == 3 and args[0].split("/")[-1] in shells and args[1] in ("-c", "-lc"):
-            args = shlex.split(args[2], comments=True)
+            args = tokens(args[2])
     except ValueError:
         return None
-    if not args or {"-h", "--help", "--version", "--dry-run", "&&", "||", ";", "|"}.intersection(args):
+    if not args or {"-h", "--help", "--version", "--dry-run", "&", "&&", "||", ";", "|"}.intersection(args):
         return None
     exe = args[0].split("/")[-1]
     if exe in shells and len(args) > 1:
