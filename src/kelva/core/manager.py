@@ -6,10 +6,12 @@ import shlex
 from typing import Mapping
 
 from kelva.core.conflicts import canonical_plugin_id
+from kelva.core.contracts import package_version
 from kelva.core.host_schema import HostConfigResult
 from kelva.core.manage_models import (
     ComponentHostState,
     ComponentStatusRow,
+    HostEvidence,
     HostPluginOp,
     ManageActionKind,
     ManagePlan,
@@ -165,7 +167,7 @@ def build_status_report(
     host_configs: Mapping[HostId, HostConfigResult],
     available_hosts: Mapping[HostId, bool],
     cli_versions: Mapping[str, str | None],
-    observed_versions: Mapping[str, str | None],
+    host_evidence: Mapping[tuple[HostId, str], HostEvidence],
     degraded_by_host: Mapping[HostId, set[str]],
     contract_ok_by_comp: Mapping[str, bool],
 ) -> StatusReport:
@@ -182,7 +184,8 @@ def build_status_report(
         host_states: dict[HostId, ComponentHostState] = {}
         cli_state: ComponentHostState | None = None
         manual_cmd: str | None = None
-        installed_ver: str | None = observed_versions.get(comp.id)
+        evidence: dict[HostId, HostEvidence] = {}
+        installed_ver: str | None = None
         contract_ok: bool | None = contract_ok_by_comp.get(comp.id)
 
         if is_py_cli:
@@ -190,7 +193,7 @@ def build_status_report(
             ver = cli_versions.get(entry_bin)
             cli_state = "cli_present" if ver else "cli_missing"
             if ver:
-                installed_ver = ver
+                installed_ver = package_version(ver, entry_bin=entry_bin)
             else:
                 manual_cmd = format_python_cli_install_cmd(comp)
             for host in HOST_IDS:
@@ -200,6 +203,7 @@ def build_status_report(
                 if host not in comp.hosts:
                     host_states[host] = "unsupported"
                     continue
+                evidence[host] = host_evidence.get((host, comp.id), HostEvidence())
                 cfg = host_configs.get(host)
                 if cfg is None:
                     host_states[host] = "absent"
@@ -209,6 +213,17 @@ def build_status_report(
                     comp.id,
                     degraded=(comp.id in degraded_by_host.get(host, set())),
                 )
+
+            # Include unresolved configured hosts so that one host cannot speak for another.
+            relevant = [
+                ev for h, ev in evidence.items() if host_states[h] != "absent" or (h, comp.id) in host_evidence
+            ]
+            versions = {ev.package_version for ev in relevant}
+            if len(versions) == 1:
+                installed_ver = versions.pop()
+            if relevant and contract_ok is not False:
+                checks = {ev.contract_ok for ev in relevant}
+                contract_ok = False if False in checks else (True if checks == {True} else None)
 
         rows.append(
             ComponentStatusRow(
@@ -223,6 +238,7 @@ def build_status_report(
                 installed_version=installed_ver,
                 expected_tag=comp.source.tag,
                 manual_install_command=manual_cmd,
+                host_evidence=evidence,
             )
         )
 

@@ -13,9 +13,13 @@ from kelva.adapters.fs_safe import (
 )
 from kelva.core.conflicts import SkillDescriptor, canonical_plugin_id, parse_skill_frontmatter
 from kelva.core.contracts import (
+    check_component_contract,
     extract_interface_version,
+    extract_plugin_metadata,
     extract_plugin_version,
     extract_pyproject_version,
+    package_version,
+    parse_interface_version,
 )
 from kelva.core.host_schema import (
     DelegateConfigResult,
@@ -25,7 +29,8 @@ from kelva.core.host_schema import (
     parse_codex_config,
     parse_delegate_config,
 )
-from kelva.core.models import DiagnosticHost, HostId
+from kelva.core.manage_models import HostEvidence
+from kelva.core.models import DiagnosticHost, HostId, KitManifest
 
 _PLUGIN_MANIFEST_REL: dict[HostId, str] = {
     "agy": ".antigravity-plugin/plugin.json",
@@ -40,6 +45,7 @@ class ObservedComponentVersion:
     plugin_id: str
     version: str | None
     location: str
+    directory: Path
 
 
 @dataclass(frozen=True)
@@ -82,6 +88,53 @@ def _host_dirs(roots: IsolatedRoots) -> dict[HostId, tuple[Path, str, str, str]]
     }
 
 
+def probe_status_evidence(
+    roots: IsolatedRoots, manifest: KitManifest, snapshot: HostProbeSnapshot,
+) -> dict[tuple[HostId, str], HostEvidence]:
+    """Read display-only metadata. Cache entries never participate in preflight or ownership decisions."""
+    result: dict[tuple[HostId, str], HostEvidence] = {}
+    for host, (_, _, rel, _) in _host_dirs(roots).items():
+        root = roots.codex_home if host == "codex" and not roots.isolated else roots.home
+        plugins = roots.codex_home / "plugins" if host == "codex" else root / rel
+        for comp in manifest.components:
+            inst = comp.install
+            if host not in comp.hosts or (inst and inst.driver == "python_cli"):
+                continue
+            key = (host, comp.id)
+            dirs = [o.directory for o in snapshot.observed_versions if (o.host, o.plugin_id) == key]
+            if host in ("claude", "codex") and inst and inst.marketplace_name:
+                name = inst.plugin_name or comp.id
+                selector = f"{name}@{inst.marketplace_name}"
+                if selector in snapshot.host_configs[host].plugins:
+                    cache = plugins / "cache" / inst.marketplace_name / name
+                    dirs.extend(p for p in safe_iter_children(root, cache) if p.is_dir())
+            if len(dirs) > 1:
+                result[key] = HostEvidence(metadata="ambiguous")
+                continue
+            if not dirs:
+                continue
+            directory = dirs[0]
+            declared_name, raw = extract_plugin_metadata(safe_read_text(root, directory / _PLUGIN_MANIFEST_REL[host]))
+            if declared_name is not None and declared_name != (inst.plugin_name if inst else comp.id):
+                result[key] = HostEvidence()
+                continue
+            if raw is None:
+                raw = extract_pyproject_version(safe_read_text(root, directory / "pyproject.toml"))
+            package = package_version(raw)
+            interface = extract_interface_version(safe_read_text(root, directory / "interface.json"))
+            version = interface if comp.contract.type == "interface_json" else package
+            ok = None
+            if version:
+                ok, _ = check_component_contract(comp, version, host=host, location=rel)
+            result[key] = HostEvidence(
+                metadata="found" if package else "unknown",
+                package_version=package,
+                interface_version=interface if parse_interface_version(interface) else None,
+                contract_ok=ok,
+            )
+    return result
+
+
 def _probe_plugin_dir(
     root: Path,
     host: HostId,
@@ -110,7 +163,7 @@ def _probe_plugin_dir(
         obs_ver = extract_pyproject_version(pyproject_text)
         obs_loc = f"{plugin_rel}/pyproject.toml"
 
-    observed = ObservedComponentVersion(host=host, plugin_id=cid, version=obs_ver, location=obs_loc)
+    observed = ObservedComponentVersion(host, cid, obs_ver, obs_loc, plugin_dir)
 
     skills: list[SkillDescriptor] = []
     skills_dir = plugin_dir / "skills"

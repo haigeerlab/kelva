@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from kelva.core.host_schema import HostConfigResult, ParsedPluginEntry
-from kelva.core.manage_models import OwnershipRecord
+from kelva.core.manage_models import HostEvidence, OwnershipRecord
 from kelva.core.manager import (
     build_status_report,
     format_host_enable_commands,
@@ -139,7 +139,7 @@ class ManagerCoreTests(unittest.TestCase):
             },
             available_hosts={"agy": True, "claude": True, "codex": False},
             cli_versions={"arch-harness": "arch-harness 0.4.0", "role-hub": None},
-            observed_versions={"delegate": "1.15"},
+            host_evidence={},
             degraded_by_host={"claude": {"delegate"}},
             contract_ok_by_comp={"delegate": False},
         )
@@ -159,6 +159,40 @@ class ManagerCoreTests(unittest.TestCase):
         self.assertIn("Kelva 生态组件总览", text)
         self.assertIn("缺失 Python CLI", text)
         self.assertIn("role-hub", text)
+
+    def test_host_evidence_order_and_ambiguous_versions(self) -> None:
+        def status(pairs):
+            return build_status_report(
+                _manifest(), kelva_version="1.2.2",
+                host_configs={"codex": _cfg({"delegate": True}), "claude": _cfg({"delegate": True})},
+                available_hosts={}, cli_versions={}, host_evidence=dict(pairs),
+                degraded_by_host={}, contract_ok_by_comp={},
+            )
+
+        a = (("claude", "delegate"), HostEvidence("found", "0.24.1", "1.15", True))
+        b = (("codex", "delegate"), HostEvidence("found", "0.24.0", "1.14", False))
+        report = status([a, b])
+        self.assertEqual(report.to_dict(), status([b, a]).to_dict())
+        self.assertIn("宿主版本不一致", render_status_text(report))
+        self.assertIn("契约不兼容", render_status_text(report))
+        self.assertIn("多个候选", render_status_text(status([a, (b[0], HostEvidence("ambiguous"))])))
+        agreed = status([a, (b[0], a[1])])
+        row = next(c for c in agreed.components if c.id == "delegate")
+        self.assertEqual(row.installed_version, "0.24.1")
+        self.assertTrue(row.contract_ok)
+
+    def test_status_only_displays_recognized_cli_versions(self) -> None:
+        for version, expected in (("role-hub 0.1.11", "0.1.11"), ("v0.1.11", "0.1.11"),
+                                  ("present", None), ("Python 3.10.2", None), ("usage: role-hub", None)):
+            with self.subTest(version=version):
+                report = build_status_report(
+                    _manifest(), kelva_version="1.2.2", host_configs={}, available_hosts={},
+                    cli_versions={"role-hub": version}, host_evidence={}, degraded_by_host={}, contract_ok_by_comp={},
+                )
+                role = next(c for c in report.components if c.id == "role-hub")
+                self.assertEqual(role.cli_state, "cli_present")
+                self.assertEqual(role.installed_version, expected)
+                self.assertNotIn("已就绪", render_status_text(report))
 
     def test_plan_install_and_remove_idempotency_and_gates(self) -> None:
         manifest = _manifest()

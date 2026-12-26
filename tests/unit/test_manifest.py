@@ -36,6 +36,12 @@ class ManifestTests(unittest.TestCase):
             self.assertRegex(comp.source.commit, r"^[0-9a-f]{40}$")
             self.assertNotEqual(comp.source.commit, "0" * 40)
 
+    def test_arch_harness_init_example_includes_language(self) -> None:
+        spec = parse_manifest(_load_official_raw()).component_map()["arch-harness"]
+        notes = " ".join(spec.install.post_install_notes)
+        self.assertIn("Git 项目根目录", notes)
+        self.assertIn("arch-harness init --profile lite --languages py --dry-run", notes)
+
     def test_unpinned_sources_rejected(self) -> None:
         base = _load_official_raw()
         bad_commits = ["main", "latest", "HEAD", "1234abcd", "0" * 40, "https://example.com/install.sh", ""]

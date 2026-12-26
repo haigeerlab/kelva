@@ -213,6 +213,8 @@
 ### 5.4 V1.1 插件管理输出 Schema
 
 - `kelva.status_report/v1`（`kelva status` / `kelva list`）：含 `kelvaVersion`、`availableHosts`、`components[]`（`id`、`kind`、`profiles`、`summary`、`recommendedFor`、`hostStates`、`cliState`、`contractOk`、`installedVersion`、`expectedTag`、`manualInstallCommand`）与 `exitCode`。
+  - 可选的 `components[].hostEvidence` 按宿主列出安装元数据状态 `metadata`（`found` 有明确包版本、`unknown` 未确认、`ambiguous` 多候选）、`packageVersion`、`interfaceVersion` 和 `contractOk`。未知值为 `null`。原 `hostStates` 保留配置及预检状态，缓存仅辅助展示，不参与安装、升级或降级判定。
+  - 仅当各已配置或已观测宿主的包版本均可确认且一致，或 CLI 返回可识别版本时，`installedVersion` 才有值。仅检测到 CLI 时为 `null`。状态查询不证明插件已加载或服务运行正常。
 - `kelva.manage_plan/v1`（`kelva add` / `remove` 预览）：含 `action`、`requestedIds`、`targetHosts`、`pluginOps[]`、`manualCliSteps[]`、`skippedHosts[]`、`postInstallNotes[]`、`txPlan`、`proceed`、`exitCode`、`errorCode`、`message`。
 - `kelva.manage_result/v1`（`kelva add` / `remove --yes` 执行回执，以及 `install` 编排失败中断回执）：含 `action`、`ownershipRecords[]`、`manualCliSteps[]`、`skippedHosts[]`、`postInstallNotes[]`、`txResult`、`exitCode`、`errorCode`、`message`。
 - `kelva install` 对外 JSON 契约保持向后兼容：预览固定返回 `kelva.tx_plan/v1`（编排预览可选挂在 `pluginOrchestrationPlan`），成功执行固定返回 `kelva.tx_manifest/v1`（编排回执可选挂在 `pluginOrchestration`），并在编排后重新探测宿主真实启停状态写入受管块。

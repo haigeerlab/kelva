@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from kelva.core.models import (
@@ -38,6 +38,22 @@ OwnershipKind = Literal["plugin", "marketplace"]
 
 
 @dataclass(frozen=True)
+class HostEvidence:
+    metadata: Literal["found", "unknown", "ambiguous"] = "unknown"
+    package_version: str | None = None
+    interface_version: str | None = None
+    contract_ok: bool | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "metadata": self.metadata,
+            "packageVersion": self.package_version,
+            "interfaceVersion": self.interface_version,
+            "contractOk": self.contract_ok,
+        }
+
+
+@dataclass(frozen=True)
 class ComponentStatusRow:
     id: str
     kind: ComponentKind
@@ -50,6 +66,7 @@ class ComponentStatusRow:
     installed_version: str | None
     expected_tag: str | None
     manual_install_command: str | None = None
+    host_evidence: dict[HostId, HostEvidence] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -59,6 +76,7 @@ class ComponentStatusRow:
             "summary": self.summary,
             "recommendedFor": self.recommended_for,
             "hostStates": {h: self.host_states[h] for h in HOST_IDS if h in self.host_states},
+            "hostEvidence": {h: ev.to_dict() for h, ev in self.host_evidence.items()},
             "cliState": self.cli_state,
             "contractOk": self.contract_ok,
             "installedVersion": self.installed_version,

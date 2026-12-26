@@ -14,6 +14,14 @@ _PYPROJECT_VER_RE = re.compile(r'^\s*version\s*=\s*"([^"]+)"\s*$')
 ParsedSemVer = tuple[int, int, int, tuple[str, ...]]
 
 
+def package_version(raw: str | None, *, entry_bin: str = "") -> str | None:
+    """Accept a package version or the exact '<CLI> <version>' form, never a generic presence marker."""
+    version = (raw or "").strip()
+    if entry_bin:
+        version = version.removeprefix(entry_bin + " ").strip()
+    return version.removeprefix("v") if _SEMVER_RE.fullmatch(version) else None
+
+
 def parse_semver(raw: str | None) -> tuple[int, int, int] | None:
     """Extract first SemVer triple (major, minor, patch) from a version string."""
     parsed = parse_semver_full(raw)
@@ -82,17 +90,21 @@ def extract_interface_version(raw_json: str | None) -> str | None:
     return None
 
 
+def extract_plugin_metadata(raw_json: str | None) -> tuple[str | None, str | None]:
+    """Read only the declared plugin name and package version."""
+    try:
+        doc = json.loads(raw_json or "{}")
+    except json.JSONDecodeError:
+        return None, None
+    if not isinstance(doc, dict):
+        return None, None
+    name, version = doc.get("name"), doc.get("version")
+    return name if isinstance(name, str) else None, version.strip() if isinstance(version, str) else None
+
+
 def extract_plugin_version(raw_json: str | None) -> str | None:
     """Read 'version' string from raw plugin.json text."""
-    if not raw_json:
-        return None
-    try:
-        doc = json.loads(raw_json)
-    except json.JSONDecodeError:
-        return None
-    if isinstance(doc, dict) and isinstance(doc.get("version"), str):
-        return doc["version"].strip()
-    return None
+    return extract_plugin_metadata(raw_json)[1]
 
 
 def extract_pyproject_version(raw_toml: str | None) -> str | None:

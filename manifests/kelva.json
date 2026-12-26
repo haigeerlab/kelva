@@ -58,7 +58,7 @@
         "packageName": "arch-harness",
         "entryBin": "arch-harness",
         "postInstallNotes": [
-          "在项目根目录运行 arch-harness init --profile lite --dry-run 预览接入"
+          "在 Git 项目根目录预览接入（Python 示例，其他语言请替换 py）：arch-harness init --profile lite --languages py --dry-run"
         ]
       }
     },

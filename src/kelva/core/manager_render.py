@@ -2,20 +2,39 @@
 
 from __future__ import annotations
 
-from kelva.core.manage_models import ComponentHostState, ManagePlan, StatusReport, UpgradePlan
+from kelva.core.manage_models import ComponentHostState, ComponentStatusRow, HostEvidence, ManagePlan, StatusReport, UpgradePlan
 from kelva.core.models import HOST_IDS, HostId
 
 _HOST_LABELS: dict[HostId, str] = {"agy": "agy", "claude": "claude", "codex": "codex"}
 
 _STATE_BADGE: dict[ComponentHostState, str] = {
-    "enabled": "已启用",
+    "enabled": "已配置启用",
     "disabled": "已停用",
-    "absent": "未安装",
-    "version_drift": "版本漂移",
-    "cli_present": "已就绪",
+    "absent": "未配置",
+    "version_drift": "已配置启用，预检已降级",
+    "cli_present": "已检测到 CLI",
     "cli_missing": "未安装",
     "unsupported": "不支持",
 }
+
+
+def _host_status(row: ComponentStatusRow, host: HostId) -> str:
+    state = row.host_states.get(host, "absent")
+    ev = row.host_evidence.get(host, HostEvidence())
+    parts = [_STATE_BADGE[state]]
+    if ev.metadata == "ambiguous":
+        parts.append("多个候选，版本未确认")
+    elif ev.package_version:
+        parts.append(f"包 {ev.package_version}")
+    elif state not in ("absent", "unsupported"):
+        parts.append("安装未确认")
+    if ev.interface_version:
+        parts.append(f"接口 {ev.interface_version}")
+    if ev.contract_ok is not None:
+        parts.append("兼容" if ev.contract_ok else "契约不兼容")
+    elif ev.package_version or state == "version_drift":
+        parts.append("契约未确认")
+    return "，".join(parts)
 
 
 def render_status_text(report: StatusReport) -> str:
@@ -24,7 +43,7 @@ def render_status_text(report: StatusReport) -> str:
     lines: list[str] = [
         f"Kelva 生态组件总览（v{report.kelva_version}）· 宿主 CLI：{', '.join(host_bits)}",
         "",
-        "组件 | 分档 | AGY | Claude | Codex | CLI | 用途",
+        "组件（目标版本） | 分档 | AGY | Claude | Codex | CLI | 用途",
         "---|---|---|---|---|---|---",
     ]
     missing_cli_cmds: list[tuple[str, str]] = []
@@ -33,14 +52,18 @@ def render_status_text(report: StatusReport) -> str:
         if row.cli_state is not None:
             agy_s = claude_s = codex_s = "-"
             cli_s = _STATE_BADGE[row.cli_state]
+            if row.installed_version:
+                cli_s += f" {row.installed_version}"
             if row.manual_install_command:
                 missing_cli_cmds.append((row.id, row.manual_install_command))
         else:
-            agy_s = _STATE_BADGE[row.host_states.get("agy", "absent")]
-            claude_s = _STATE_BADGE[row.host_states.get("claude", "absent")]
-            codex_s = _STATE_BADGE[row.host_states.get("codex", "absent")]
+            agy_s, claude_s, codex_s = (_host_status(row, host) for host in HOST_IDS)
             cli_s = "-"
-        lines.append(f"{row.id} | {prof} | {agy_s} | {claude_s} | {codex_s} | {cli_s} | {row.summary or '-'}")
+        name = f"{row.id} {row.expected_tag or ''}".strip()
+        lines.append(f"{name} | {prof} | {agy_s} | {claude_s} | {codex_s} | {cli_s} | {row.summary or '-'}")
+        if len({ev.package_version for ev in row.host_evidence.values() if ev.package_version}) > 1:
+            lines.append(f"  提醒：{row.id} 宿主版本不一致")
+    lines.append("本次仅核对配置和版本元数据，插件加载及服务运行状态未验证。")
 
     if missing_cli_cmds:
         lines.append("")
