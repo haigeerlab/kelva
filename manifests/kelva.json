@@ -99,8 +99,8 @@
       "dependsOn": [],
       "source": {
         "repo": "haigeerlab/autopilot-hub",
-        "tag": "v0.2.2",
-        "commit": "6193fab4bf0ec4d9be7ee220afb87903159909cd"
+        "tag": "v0.2.3",
+        "commit": "dd2422c6650278f6bd4796f60116d0ee7b183cad"
       },
       "contract": {
         "type": "semver_range",
@@ -162,8 +162,8 @@
       "dependsOn": [],
       "source": {
         "repo": "haigeerlab/spec-guard-plugin",
-        "tag": "v0.111.1",
-        "commit": "deb79b252f08facb18c0ea1cf34bfa433bf70634"
+        "tag": "v0.111.2",
+        "commit": "d5f4e54f87e6a19122a27a68976302ecb0f9c1d0"
       },
       "contract": {
         "type": "interface_json",
@@ -258,8 +258,8 @@
       "dependsOn": [],
       "source": {
         "repo": "haigeerlab/role-hub",
-        "tag": "v0.1.10",
-        "commit": "9ad1b208988730bd503fd8ccff7643ab44b6147d"
+        "tag": "v0.1.11",
+        "commit": "63fddb31b0c9467b3b888c3b46a85e29b65765a8"
       },
       "contract": {
         "type": "semver_range",
