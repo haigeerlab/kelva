@@ -19,10 +19,17 @@ packages = [
     "kelva.core",
     "kelva.adapters",
     "kelva.cli",
+    "kelva._bundled_manifests",
 ]
 
 [tool.setuptools.package-dir]
 "" = "src"
+"kelva._bundled_manifests" = "manifests"
+
+[tool.setuptools.package-data]
+"kelva._bundled_manifests" = [
+    "kelva.json",
+]
 
 [tool.ruff]
 target-version = "py310"

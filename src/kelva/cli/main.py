@@ -13,6 +13,7 @@ from kelva import __version__
 from kelva.adapters.fs_safe import IsolatedRoots, resolve_roots, safe_read_text
 from kelva.adapters.host_probe import HostProbeSnapshot, probe_hosts
 from kelva.adapters.live_smoke import run_live_probes
+from kelva.adapters.manifest_store import load_manifest as _load_manifest
 from kelva.adapters.online_check import check_remote_versions
 from kelva.adapters.runtime_probe import probe_python_version, probe_runtime_clis
 from kelva.adapters.tx_store import execute_rollback, execute_tx_plan
@@ -25,7 +26,7 @@ from kelva.core.conflicts import (
     evaluate_skill_collisions_and_surface,
 )
 from kelva.core.contracts import check_component_contract
-from kelva.core.manifest import parse_manifest, render_managed_block, resolve_selection
+from kelva.core.manifest import render_managed_block, resolve_selection
 from kelva.core.models import (
     EXIT_BLOCK_OR_PROTOCOL,
     EXIT_OK,
@@ -44,31 +45,6 @@ from kelva.core.report import build_doctor_report, build_manifest_result, render
 from kelva.core.smoke_normalize import SmokeTrace, normalize_trace_jsonl
 from kelva.core.smoke_rules import PROBE_IDS, build_smoke_report
 from kelva.core.tx_planner import plan_install, plan_reconcile, plan_uninstall
-
-
-def _default_manifest_path() -> Path:
-    return Path(__file__).resolve().parent.parent.parent.parent / "manifests" / "kelva.json"
-
-
-def _load_manifest(manifest_arg: str | None) -> KitManifest:
-    path = Path(manifest_arg).expanduser() if manifest_arg else _default_manifest_path()
-    try:
-        raw_text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise KelvaError(
-            "MF_SCHEMA_INVALID",
-            f"Unable to read manifest file: {exc.strerror or type(exc).__name__}",
-            exit_code=EXIT_BLOCK_OR_PROTOCOL,
-        ) from exc
-    try:
-        raw_doc = json.loads(raw_text)
-    except json.JSONDecodeError as exc:
-        raise KelvaError(
-            "MF_SCHEMA_INVALID",
-            f"Manifest is not valid JSON: {exc}",
-            exit_code=EXIT_BLOCK_OR_PROTOCOL,
-        ) from exc
-    return parse_manifest(raw_doc)
 
 
 def _split_csv(raw: str | None) -> tuple[str, ...]:
