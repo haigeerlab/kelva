@@ -86,7 +86,8 @@ def render_upgrade_plan_text(plan: UpgradePlan) -> str:
         lines.append(f"跳过宿主（缺 CLI）：{', '.join(plan.skipped_hosts)}")
 
     groups = (
-        ("↑ 待升级（已纳管，SHA 落后）", ("upgrade", "adopt_upgrade")),
+        ("↑ 待升级（已纳管，SHA 落后）", ("upgrade",)),
+        ("⊕ 待纳管升级（手工存量 --adopt）", ("adopt_upgrade",)),
         ("✓ 已是目标锁版本", ("up_to_date",)),
         ("⚠ 保守跳过（手工安装，追加 --adopt 纳管）", ("skipped_unmanaged",)),
         ("○ 已停用跳过（保留停用态）", ("skipped_disabled",)),
