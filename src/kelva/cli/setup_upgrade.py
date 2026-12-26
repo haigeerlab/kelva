@@ -221,7 +221,9 @@ def cmd_setup(
         # Reconcile even after partial failure if any remove succeeded, keeping managed blocks honest.
         any_removed_ok = any(op["action"] == "uninstall" and op["status"] == "PASS" for op in op_results)
         if not args.no_reconcile and (not had_failure or any_removed_ok):
-            snap2, rep2, _, deg2, _, _ = run_preflight(manifest, roots, repo_path=None, profile_label="reconcile")
+            snap2, rep2, _, deg2, _, _ = run_preflight(
+                manifest, roots, repo_path=None, profile_label="reconcile", cli_versions=cli_versions
+            )
             targets = build_global_targets(roots, snap2, manifest, None, deg2)
             adopt_block = bool(diff.add_ops) and not had_failure
             rec_plan = plan_reconcile(manifest, rep2, targets=targets, profile_label="reconcile", scope="global", adopt=adopt_block)
@@ -337,7 +339,9 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
             else f"已完成锁 SHA 升级（成功 {n_ok} · 跳过 {n_skip} · 手工迁移 {len(manual_migrations)}）"
         )
         if not had_failure and not args.no_reconcile:
-            snap2, rep2, _, deg2, _, _ = run_preflight(manifest, roots, repo_path=None, profile_label="reconcile")
+            snap2, rep2, _, deg2, _, _ = run_preflight(
+                manifest, roots, repo_path=None, profile_label="reconcile", cli_versions=cli_versions
+            )
             targets = build_global_targets(roots, snap2, manifest, None, deg2)
             rec_plan = plan_reconcile(manifest, rep2, targets=targets, profile_label="reconcile", scope="global", adopt=False)
             if rec_plan.proceed:

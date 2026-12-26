@@ -95,12 +95,13 @@ def run_preflight(
     repo_path: Path | None,
     profile_label: str,
     offline: bool = True,
+    cli_versions: dict[str, str | None] | None = None,
 ) -> tuple[HostProbeSnapshot, DoctorReport, str | None, dict[HostId, set[str]], dict[str, str | None], dict[str, bool]]:
     """Run P1-P7 read-only preflight and return diagnostics plus CLI/contract maps."""
     snapshot = probe_hosts(roots, repo_path=repo_path)
     findings: list[DiagnosticFinding] = []
-    cli_versions = probe_runtime_clis()
-    findings.extend(evaluate_runtime_deps(probe_python_version(), cli_versions))
+    resolved_cli_versions = probe_runtime_clis() if cli_versions is None else dict(cli_versions)
+    findings.extend(evaluate_runtime_deps(probe_python_version(), resolved_cli_versions))
 
     for host in HOST_IDS:
         findings.extend(snapshot.host_configs[host].findings)
@@ -165,7 +166,7 @@ def run_preflight(
         findings=findings,
         surface_summary=surface_summary,
     )
-    return snapshot, report, online_note, degraded_by_host, cli_versions, contract_ok_by_comp
+    return snapshot, report, online_note, degraded_by_host, resolved_cli_versions, contract_ok_by_comp
 
 
 def build_global_targets(

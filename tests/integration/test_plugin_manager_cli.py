@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
 import os
 import shutil
@@ -11,13 +12,27 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from kelva.adapters.fs_safe import resolve_roots
 from kelva.adapters.host_cli import run_host_plugin_action
 from kelva.adapters.source_cache import ensure_source_slot, verify_source_slot
+from kelva.cli.main import main
 from kelva.core.manifest import parse_manifest
 from kelva.core.models import EXIT_CONFLICT_OR_FAIL, EXIT_OK, KelvaError
+
+_FAKE_CLI_VERSIONS: dict[str, str | None] = {
+    "git": "git version 2.45.0",
+    "gh": "gh version 2.50.0",
+    "ruff": "ruff 0.10.0",
+    "node": "v22.0.0",
+    "arch-harness": "present",
+    "role-hub": None,
+    "claude": "claude 1.0.0",
+    "codex": "codex 1.0.0",
+}
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 OFFICIAL_MANIFEST_PATH = REPO_ROOT / "manifests" / "kelva.json"
@@ -161,7 +176,7 @@ elif host == "codex":
         os.chmod(exe, 0o755)
 
 
-def _run_kelva(args: list[str], *, env: dict[str, str]) -> tuple[int, str, str]:
+def _run_kelva_subprocess(args: list[str], *, env: dict[str, str]) -> tuple[int, str, str]:
     proc = subprocess.run(
         [sys.executable, "-B", "-m", "kelva", *args],
         cwd=REPO_ROOT,
@@ -171,6 +186,23 @@ def _run_kelva(args: list[str], *, env: dict[str, str]) -> tuple[int, str, str]:
         check=False,
     )
     return proc.returncode, proc.stdout, proc.stderr
+
+
+def _run_kelva(args: list[str], *, env: dict[str, str], mock_probe: bool = True) -> tuple[int, str, str]:
+    out = io.StringIO()
+    err = io.StringIO()
+    if mock_probe:
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch("kelva.cli.common.probe_runtime_clis", return_value=_FAKE_CLI_VERSIONS),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            code = main(args)
+    else:
+        with mock.patch.dict(os.environ, env, clear=True), redirect_stdout(out), redirect_stderr(err):
+            code = main(args)
+    return code, out.getvalue(), err.getvalue()
 
 
 def _build_env(home: Path, bin_dir: Path) -> dict[str, str]:
@@ -210,9 +242,9 @@ class PluginManagerIntegrationTests(unittest.TestCase):
             _write_fake_host_clis(bin_dir, log_file)
             env = _build_env(home, bin_dir)
 
-            # 1. status is strictly read-only (0 bytes changed).
+            # 1. status is strictly read-only (0 bytes changed) via real subprocess entrypoint and runtime probes.
             before = _snapshot_tree(home)
-            code_st, out_st, _ = _run_kelva(
+            code_st, out_st, _ = _run_kelva_subprocess(
                 ["status", "--home", str(home), "--manifest", str(manifest_path), "--json"], env=env
             )
             self.assertEqual(code_st, EXIT_OK, msg=out_st)
@@ -233,10 +265,13 @@ class PluginManagerIntegrationTests(unittest.TestCase):
             self.assertEqual(_snapshot_tree(home), before)
 
             # 3. add --yes fetches immutable SHA slot, invokes all 3 CLIs, writes ownership.json and reconciles managed block.
-            code_add, out_add, _ = _run_kelva(
-                ["add", "delegate", "--home", str(home), "--manifest", str(manifest_path), "--source-root", str(source_root), "--yes", "--json"],
-                env=env,
-            )
+            with mock.patch("kelva.cli.common.probe_runtime_clis", return_value=_FAKE_CLI_VERSIONS) as probe_mock:
+                code_add, out_add, _ = _run_kelva(
+                    ["add", "delegate", "--home", str(home), "--manifest", str(manifest_path), "--source-root", str(source_root), "--yes", "--json"],
+                    env=env,
+                    mock_probe=False,
+                )
+            self.assertEqual(probe_mock.call_count, 1)
             self.assertEqual(code_add, EXIT_OK, msg=out_add)
             add_data = json.loads(out_add)
             self.assertEqual(add_data["schema"], "kelva.manage_result/v1")

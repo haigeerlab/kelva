@@ -42,14 +42,40 @@ def _snapshot_tree(root: Path) -> dict[str, str]:
     return snap
 
 
-def _run_doctor(args: list[str], env_override: dict[str, str] | None = None) -> tuple[int, str, str]:
+_FAKE_CLI_VERSIONS: dict[str, str | None] = {
+    "git": "git version 2.45.0",
+    "gh": "gh version 2.50.0",
+    "ruff": "ruff 0.10.0",
+    "node": "v22.0.0",
+    "arch-harness": "present",
+    "role-hub": None,
+    "claude": None,
+    "codex": None,
+}
+
+
+def _run_doctor(
+    args: list[str],
+    env_override: dict[str, str] | None = None,
+    *,
+    real_runtime_probe: bool = False,
+) -> tuple[int, str, str]:
     out = io.StringIO()
     err = io.StringIO()
     clean_env = {k: v for k, v in os.environ.items() if k not in ("KELVA_HOME_OVERRIDE", "KELVA_STATE_DIR", "XDG_CONFIG_HOME", "CODEX_HOME")}
     if env_override:
         clean_env.update(env_override)
-    with mock.patch.dict(os.environ, clean_env, clear=True), redirect_stdout(out), redirect_stderr(err):
-        code = main(["doctor", *args])
+    if real_runtime_probe:
+        with mock.patch.dict(os.environ, clean_env, clear=True), redirect_stdout(out), redirect_stderr(err):
+            code = main(["doctor", *args])
+    else:
+        with (
+            mock.patch.dict(os.environ, clean_env, clear=True),
+            mock.patch("kelva.cli.common.probe_runtime_clis", return_value=_FAKE_CLI_VERSIONS),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            code = main(["doctor", *args])
     return code, out.getvalue(), err.getvalue()
 
 
@@ -71,7 +97,9 @@ class DoctorCliTests(unittest.TestCase):
 
             before_home = _snapshot_tree(home)
             before_repo = _snapshot_tree(repo)
-            code, stdout, stderr = _run_doctor(["--home", str(home), "--repo", str(repo), "--json"])
+            code, stdout, stderr = _run_doctor(
+                ["--home", str(home), "--repo", str(repo), "--json"], real_runtime_probe=True
+            )
             self.assertEqual(code, EXIT_OK, msg=stderr + stdout)
             report = json.loads(stdout)
             self.assertEqual(report["schema"], "kelva.doctor_report/v1")
