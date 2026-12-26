@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.1.1 - 2026-12-26
+
+补丁版本，修复无 `--version` 及 `pip install --user` Python CLI 探测误报，并统一无权限与符号链接环的 Fail-Closed 错误契约。
+
+### Fixed
+- （#8）修复 `adapters/runtime_probe.py` 仅探测 `--version` 且对所有 CLI 覆写 `HOME` 导致 `arch-harness` / `role-hub` 误报未安装的问题：默认保持临时 `HOME` + `XDG_*` 隔离（保护 `gh`/`git`/`ruff`/`node`/`claude`/`codex` 零写入），仅对 user-site Python CLI 白名单保留真实 `HOME`，并在 `--version` 非 0（且非超时/`OSError`）时回退探测 `--help`。
+- （#8）修复 `adapters/fs_safe.py` 与 `adapters/host_probe.py` 在无权限路径上抛出未捕获 `PermissionError` 堆栈（以及 Python 3.14 中 `Path.exists()`/`is_symlink()` 将权限拒绝吞为 `False`）的缺陷：统一通过 `_safe_stat`（`os.stat`/`os.lstat`）将 `PermissionError` 转为 `FS_PERMISSION_DENIED`（`exit 2`，仅带路径基名）并将 `ELOOP` 符号链接环转为 `FS_SYMLINK_ESCAPE`（`exit 2`）。
+
 ## 1.1.0 - 2026-12-26
 
 次版本发布，升级为三宿主（Antigravity / Claude Code / Codex）声明式插件编排管理器核心闭环，并修复 Codex CLI 适配缺陷与 `gh --version` 写状态污染。
