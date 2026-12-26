@@ -120,7 +120,9 @@ def cmd_add(args: argparse.Namespace) -> int:
             else f"已完成 {len(op_results)} 项插件操作"
         )
         if not had_failure and not args.no_reconcile:
-            snap2, rep2, _, deg2, _, _ = run_preflight(manifest, roots, repo_path=None, profile_label="reconcile")
+            snap2, rep2, _, deg2, _, _ = run_preflight(
+                manifest, roots, repo_path=None, profile_label="reconcile", cli_versions=cli_versions
+            )
             targets = build_global_targets(roots, snap2, manifest, None, deg2)
             rec_plan = plan_reconcile(manifest, rep2, targets=targets, profile_label="reconcile", scope="global", adopt=True)
             if rec_plan.proceed:
@@ -153,7 +155,7 @@ def cmd_remove(args: argparse.Namespace) -> int:
         manifest = load_manifest(args.manifest)
         roots = resolve_roots(home_arg=args.home)
         requested = tuple(dict.fromkeys(args.ids))
-        snapshot, report, _, _, _, _ = run_preflight(
+        snapshot, report, _, _, cli_versions, _ = run_preflight(
             manifest, roots, repo_path=None, profile_label=f"remove:{','.join(requested)}"
         )
         target_hosts, skipped_hosts = parse_target_hosts(args.hosts, detect_available_host_clis())
@@ -184,7 +186,9 @@ def cmd_remove(args: argparse.Namespace) -> int:
             else f"已完成 {len(op_results)} 项插件卸载操作"
         )
         if not had_failure:
-            snap2, rep2, _, deg2, _, _ = run_preflight(manifest, roots, repo_path=None, profile_label="reconcile")
+            snap2, rep2, _, deg2, _, _ = run_preflight(
+                manifest, roots, repo_path=None, profile_label="reconcile", cli_versions=cli_versions
+            )
             targets = build_global_targets(roots, snap2, manifest, None, deg2)
             rec_plan = plan_reconcile(manifest, rep2, targets=targets, profile_label="reconcile", scope="global", adopt=False)
             if rec_plan.proceed:
@@ -288,7 +292,9 @@ def cmd_install(args: argparse.Namespace) -> int:
             # Re-probe hosts after plugin installs and intersect with requested selection
             # so managed blocks mention only selected + actually enabled components while
             # preserving strategy A/C conflict-disable actions.
-            snap2, rep2, _, deg2, _, _ = run_preflight(manifest, roots, repo_path=repo_path, profile_label=profile_label)
+            snap2, rep2, _, deg2, _, _ = run_preflight(
+                manifest, roots, repo_path=repo_path, profile_label=profile_label, cli_versions=cli_versions
+            )
             raw_targets = build_global_targets(roots, snap2, manifest, None, deg2)
             selected_set = set(selection.ordered_ids)
             actual_targets: list[tuple[HostId, str, bool, str, EffectiveHostState]] = []

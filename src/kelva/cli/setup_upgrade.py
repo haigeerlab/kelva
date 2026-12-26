@@ -166,11 +166,14 @@ def cmd_setup(
         confirmed_ops = diff.remove_ops + diff.add_ops
         confirmed_ledger_sig = _ledger_signature(initial_ledger, confirmed_ops)
         confirmed_obs_sig = _observed_host_signature(snapshot, confirmed_ops)
+        locked_cli_versions = cli_versions
 
         def _setup_lock_guard(latest_ledger: list[OwnershipRecord]) -> tuple[HostPluginOp, ...]:
+            nonlocal locked_cli_versions
             snap_check, rep_check, _, _, cli_check, _ = run_preflight(
                 manifest, roots, repo_path=None, profile_label="setup-recheck"
             )
+            locked_cli_versions = cli_check
             if rep_check.exit_code == EXIT_ABORTED_OR_TAMPERED or rep_check.severity == "RED_BLOCK":
                 code = "MF_BLOCK_TAMPERED" if rep_check.exit_code == EXIT_ABORTED_OR_TAMPERED else "TX_PREFLIGHT_BLOCKED"
                 exit_c = rep_check.exit_code if rep_check.exit_code != EXIT_OK else EXIT_BLOCK_OR_PROTOCOL
@@ -221,7 +224,9 @@ def cmd_setup(
         # Reconcile even after partial failure if any remove succeeded, keeping managed blocks honest.
         any_removed_ok = any(op["action"] == "uninstall" and op["status"] == "PASS" for op in op_results)
         if not args.no_reconcile and (not had_failure or any_removed_ok):
-            snap2, rep2, _, deg2, _, _ = run_preflight(manifest, roots, repo_path=None, profile_label="reconcile")
+            snap2, rep2, _, deg2, _, _ = run_preflight(
+                manifest, roots, repo_path=None, profile_label="reconcile", cli_versions=locked_cli_versions
+            )
             targets = build_global_targets(roots, snap2, manifest, None, deg2)
             adopt_block = bool(diff.add_ops) and not had_failure
             rec_plan = plan_reconcile(manifest, rep2, targets=targets, profile_label="reconcile", scope="global", adopt=adopt_block)
@@ -283,10 +288,12 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
             return upgrade_plan.exit_code
 
         locked_plan = upgrade_plan
+        locked_cli_versions = cli_versions
 
         def _upgrade_lock_guard(latest_ledger: list[OwnershipRecord]) -> tuple[HostPluginOp, ...]:
-            nonlocal locked_plan
+            nonlocal locked_plan, locked_cli_versions
             snap_l, rep_l, _, _, cli_l, _ = run_preflight(manifest, roots, repo_path=None, profile_label="upgrade-recheck")
+            locked_cli_versions = cli_l
             recomputed = plan_plugin_upgrade(
                 manifest,
                 rep_l,
@@ -337,7 +344,9 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
             else f"已完成锁 SHA 升级（成功 {n_ok} · 跳过 {n_skip} · 手工迁移 {len(manual_migrations)}）"
         )
         if not had_failure and not args.no_reconcile:
-            snap2, rep2, _, deg2, _, _ = run_preflight(manifest, roots, repo_path=None, profile_label="reconcile")
+            snap2, rep2, _, deg2, _, _ = run_preflight(
+                manifest, roots, repo_path=None, profile_label="reconcile", cli_versions=locked_cli_versions
+            )
             targets = build_global_targets(roots, snap2, manifest, None, deg2)
             rec_plan = plan_reconcile(manifest, rep2, targets=targets, profile_label="reconcile", scope="global", adopt=False)
             if rec_plan.proceed:
