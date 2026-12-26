@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.1.0 - 2026-12-26
+
+次版本发布，升级为三宿主（Antigravity / Claude Code / Codex）声明式插件编排管理器核心闭环，并修复 Codex CLI 适配缺陷与 `gh --version` 写状态污染。
+
+### Added
+- （#6）新增 [ADR-005](./docs/decisions/ADR-005-immutable-source-cache-and-idempotent-plugin-orchestration.md)，扩展 `docs/CONTRACTS.md`、`docs/GLOSSARY.md`、`README.md` 及 `manifests/kelva.json` 可选字段 `summary`、`recommendedFor`、`install`（保持 `schemaVersion: 1` 与 8 个真实 40 位 Commit SHA）。
+- （#6）新增 `kelva status`（别名 `list`）、`kelva add`、`kelva remove` 子命令及 L1 纯核模块 `core/{manage_models,manifest_install,manager,manager_render}.py`（单文件均 `<= 500` 行；`cli/main.py` 瘦身至 398 行）。
+- （#6）新增 L2 按 SHA 不可变源码槽位缓存 `adapters/source_cache.py`（Git 环境净化、`.git/config` 节/键白名单拦截 `[include]`/`hooks`/`fsmonitor`/`filters`、`--ignored=matching --untracked-files=all` 脏树校验、全树 symlink 防逃逸、隔离模式禁网并支持 `--source-root`）。
+- （#6）新增 L2 所有权台账 `adapters/ownership_store.py`（`0o600` 原子写入、写前严格校验拒绝覆盖损坏原件、台账写失败保留已完成宿主操作记录）。
+- （#6）`kelva install` 升级支持 `--hosts`、`--source-root`、`--rules-only`，保持外层 `kelva.tx_plan/v1` 与 `kelva.tx_manifest/v1` 契约兼容并在编排后重探取「所选 ∩ 实际启用」交集写入受管块。
+- （#6）Python CLI 组件（`arch-harness` / `role-hub`）死守写入边界，仅探测状态并输出锁 40 位 SHA 的 `pip install` 命令（`runtime_probe.py` 新增 `role-hub` 探测）。
+
+### Fixed
+- （#6）修复 V1 `host_cli.py` 对 Codex 盲发 `disable` 的缺陷（Codex 仅映射 `add`/`remove`，遇 `enable`/`disable` 返回 `SKIPPED` 并提示 `codex plugin remove`）；实测 `claude`/`codex` 带 `--`、`agy` 拒 `--` 改白名单校验；隔离模式清除 `CLAUDE_CONFIG_DIR` 等覆写变量；复用同名 marketplace 前核验来源路径严格匹配锁定槽位。
+- （#6）修复 `runtime_probe.py` 中 `gh --version` 在 Linux Runner 向 `$HOME/.local/state/gh/device-id` 写入状态文件破坏只读 0 字节保证的问题（改用独立空临时目录隔离探测环境）。
+
+### Verification Notes
+- 本地已验证：`ruff`、Python `3.10`（88/88）/ `3.14`（53/53）、`core/` 分支覆盖率 `>= 95%`、`arch-harness check --stage final`、`check_security.py`、`verify-container.sh --local-sandbox`、`hygiene_budget.py`、`local_paths.py`、`no_secrets.py`。
+- 真实 Docker 断网容器矩阵（`--network none`、非 root `kelva-tester`）已验证：`Python 3.10` & `3.12` 6 步 E2E 全绿、`py3.10` 全量 88/88 测试通过，非 editable wheel 安装后于 `/tmp` 不传 `--manifest` 实跑 `kelva manifest validate`、`kelva status`、`kelva doctor` 全部 `exit 0`。
+- 仍诚实标注 `SKIPPED`：纯净 macOS VM 快照清单与已登录真实宿主的 `kelva smoke --run-live`。
+
 ## 1.0.1 - 2026-12-26
 
 补丁版本，修复非 root 验证镜像离线构建权限与非 editable wheel 安装后的默认清单解析缺陷。
