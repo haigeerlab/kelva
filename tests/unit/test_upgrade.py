@@ -164,6 +164,8 @@ class UpgradeUnitTests(unittest.TestCase):
         self.assertEqual(len(plan.manual_cli_steps), 1)
         rendered = render_upgrade_plan_text(plan)
         self.assertIn("autopilot", rendered)
+        self.assertIn("待升级（已纳管，SHA 落后）", rendered)
+        self.assertNotIn("待纳管升级", rendered)
         self.assertIn("需手工迁移", rendered)
         self.assertEqual(plan.to_dict()["schema"], "kelva.upgrade_plan/v1")
 
@@ -189,6 +191,9 @@ class UpgradeUnitTests(unittest.TestCase):
         self.assertEqual(by_key[("agy", "agent-skills")].status, "adopt_upgrade")
         self.assertEqual(by_key[("claude", "agent-skills")].status, "manual_migration_required")
         self.assertEqual(len(plan_adopt.plugin_ops), 1)
+        rendered_adopt = render_upgrade_plan_text(plan_adopt)
+        self.assertIn("待纳管升级（手工存量 --adopt）", rendered_adopt)
+        self.assertNotIn("待升级（已纳管，SHA 落后）", rendered_adopt)
 
         # Managed Claude marketplace allows adopt_upgrade directly.
         plan_adopt_mkt = plan_plugin_upgrade(
