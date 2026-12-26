@@ -290,7 +290,7 @@ class PluginManagerIntegrationTests(unittest.TestCase):
             manifest = parse_manifest(manifest_raw)
             comp = manifest.component_map()["delegate"]
 
-            roots = resolve_roots(home_arg=str(home))
+            roots = resolve_roots(home_arg=str(home), env={})
             # Isolated mode without --source-root never touches the network.
             skipped = ensure_source_slot(roots, comp, hosts=("agy",), source_root=None)
             self.assertEqual(skipped.status, "SKIPPED")
@@ -459,7 +459,7 @@ class PluginManagerIntegrationTests(unittest.TestCase):
             manifest_path.write_text(json.dumps(manifest_raw), encoding="utf-8")
             manifest = parse_manifest(manifest_raw)
             comp = manifest.component_map()["delegate"]
-            roots = resolve_roots(home_arg=str(home))
+            roots = resolve_roots(home_arg=str(home), env={})
             slot = ensure_source_slot(roots, comp, hosts=("claude",), source_root=source_root).slot_dir
             assert slot is not None
             ignored_file = slot / "sneaky.ignored"
