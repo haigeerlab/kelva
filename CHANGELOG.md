@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.2.3 - 2026-12-26
+
+### Fixed
+- （#22）`kelva status` 和 `kelva list` 按宿主区分包版本与接口版本。包版本无法确认或各宿主版本不一致时，汇总版本保留为未知。
+- （#22）`kelva install` 成功后的文本回执列出待手工安装项、跳过的宿主和后续提醒。arch-harness 初始化示例补齐语言参数。
+
+### Changed
+- （#22）完整检查统一由 arch-harness 执行，消除重复的 Ruff 和单测调用，保留原有四项门禁。
+
 ## 1.2.2 - 2026-12-26
 
 ### Changed
