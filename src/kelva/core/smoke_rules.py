@@ -60,7 +60,7 @@ def _gate_command(command: str) -> str | None:
     """Recognize direct calls and the shell wrapper in Codex command events."""
     shells = {"sh", "bash", "zsh"}
     def tokens(text: str) -> list[str]:
-        lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|")
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         return list(lexer)
 
