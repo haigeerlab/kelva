@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kelva"
-version = "1.1.1"
+version = "1.2.0"
 description = "Read-only preflight, dynamic composition, and transactional rollback for three-host AI collaboration baselines"
 readme = "README.md"
 requires-python = ">=3.10"

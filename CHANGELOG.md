@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.2.0 - 2026-12-26
+
+次版本发布，新增 `kelva setup` 交互勾选向导与 `kelva upgrade` 锁 SHA 批量升级闭环，并修正 4A 探针调用证据判定与测试占位符。
+
+### Added
+- （#11）新增 `kelva setup` 交互勾选向导（纯标准库 `termios`/`tty` + ANSI 交互、非 TTY/CI 自动降级 `--plain` 编号菜单、`--json` 零帧只读预览），支持按档位/单组件声明式增删勾选与依赖闭环展开、单锁内预检/台账/宿主 4 字段配置签名 TOCTOU 复核及局部失败后受管块纠偏。
+- （#11）新增 `kelva upgrade` 锁 40 位 Commit SHA 批量升级（严格对齐 `manifests/kelva.json`，不拉 `main`/`latest`），支持 `--adopt` 显式接管非托管安装、保留 `disabled` 插件状态、对非 Kelva 托管的 Claude/Codex marketplace 前置返回 `manual_migration_required` 并保留执行回执中的迁移清单，升级后自动对齐受管规则块；Python CLI 组件（`arch-harness`/`role-hub`）继续保持零写入仅输出锁 SHA 安装命令。
+- （#11）更新 `docs/CONTRACTS.md` 与 `README.md` 补齐 `kelva.setup_plan/v1`、`kelva.upgrade_plan/v1` 契约及使用文档。
+
+### Fixed
+- （#10）修正 `post-smoke` 4A 治理与审查探针判定逻辑，改按实际调用证据判定，排除紧邻管道、分号或重定向前的帮助/演练命令误判（同步更新 `spec/post-smoke.md` 与 `scripts/vm-verify/verify-container.sh`）。
+- （#12）将 `tests/unit/test_upgrade.py` 中的测试占位路径前缀替换为 `<home>/.kelva/`，消除 `autopilot/rule/local-paths` 规则误报。
+
+### Verification Notes
+- 本地与 CI 已验证：`ruff`、Python `3.10` 全量单测与集成测试（`119/119`）、Python `3.12` CI 矩阵及 `src/kelva/core/` 分支覆盖率 `>= 95%`、Python `3.14` V1.2 集成测试、`scripts/check_security.py`、`verify-container.sh --local-sandbox`、`hygiene_budget.py`、`local_paths.py` 及多轮 Codex 异厂商只读终检（`0 blocking`）。
+- 诚实标注为 `SKIPPED`：V1.2 真实 Docker 断网容器矩阵、纯净 macOS VM 快照清单、已登录真实宿主的 `kelva smoke --run-live` 以及真实宿主的 Claude/Codex marketplace 删除操作。
+
 ## 1.1.1 - 2026-12-26
 
 补丁版本，修复无 `--version` 及 `pip install --user` Python CLI 探测误报，并统一无权限与符号链接环的 Fail-Closed 错误契约。
