@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from kelva.core.manage_models import ComponentHostState, ManagePlan, StatusReport
+from kelva.core.manage_models import ComponentHostState, ManagePlan, StatusReport, UpgradePlan
 from kelva.core.models import HOST_IDS, HostId
 
 _HOST_LABELS: dict[HostId, str] = {"agy": "agy", "claude": "claude", "codex": "codex"}
@@ -70,4 +70,44 @@ def render_manage_plan_text(plan: ManagePlan) -> str:
         lines.append("后续提醒：")
         for note in plan.post_install_notes:
             lines.append(f"  - {note}")
+    return "\n".join(lines)
+
+
+def render_upgrade_plan_text(plan: UpgradePlan) -> str:
+    """Render an UpgradePlan grouped by actionable upgrades, current, skipped, and manual migration."""
+    lines = [
+        f"Kelva 清单锁版本升级预览（目标清单 v{plan.kit_version} · 仅同步 40 位 Commit SHA）",
+        "─" * 78,
+    ]
+    if not plan.proceed:
+        lines.append(f"[{plan.error_code or 'BLOCKED'}] exit={plan.exit_code} · {plan.message}")
+        return "\n".join(lines)
+    if plan.skipped_hosts:
+        lines.append(f"跳过宿主（缺 CLI）：{', '.join(plan.skipped_hosts)}")
+
+    groups = (
+        ("↑ 待升级（已纳管，SHA 落后）", ("upgrade", "adopt_upgrade")),
+        ("✓ 已是目标锁版本", ("up_to_date",)),
+        ("⚠ 保守跳过（手工安装，追加 --adopt 纳管）", ("skipped_unmanaged",)),
+        ("○ 已停用跳过（保留停用态）", ("skipped_disabled",)),
+        ("! 需手工迁移（未受管 marketplace）", ("manual_migration_required",)),
+    )
+    for title, statuses in groups:
+        matched = [item for item in plan.items if item.status in statuses]
+        if not matched:
+            continue
+        lines.append(f"{title}（{len(matched)} 项）")
+        for item in matched:
+            cur = item.current_commit[:7] if item.current_commit else "unmanaged"
+            tgt = item.target_commit[:7]
+            lines.append(f"  - [{item.host}] {item.component_id}  {cur} → {tgt}")
+            if item.manual_command:
+                lines.append(f"      手工命令：{item.manual_command}")
+
+    if plan.manual_cli_steps:
+        lines.append("Python CLI 手工升级提示（不自动写入全局 bin）：")
+        for step in plan.manual_cli_steps:
+            lines.append(f"  - {step.component_id} ({step.status}): {step.command}")
+    lines.append("─" * 78)
+    lines.append(plan.message)
     return "\n".join(lines)

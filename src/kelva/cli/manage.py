@@ -4,20 +4,12 @@ from __future__ import annotations
 
 import argparse
 import sys
-from pathlib import Path
 
 from kelva import __version__
-from kelva.adapters.fs_safe import IsolatedRoots, resolve_roots
-from kelva.adapters.host_cli import (
-    detect_available_host_clis,
-    run_host_plugin_action,
-    run_host_plugin_install,
-    run_host_plugin_uninstall,
-)
+from kelva.adapters.fs_safe import resolve_roots
+from kelva.adapters.host_cli import detect_available_host_clis
 from kelva.adapters.manifest_store import load_manifest
-from kelva.adapters.ownership_store import save_ownership_records, validate_ownership_ledger
-from kelva.adapters.source_cache import ensure_source_slot
-from kelva.adapters.tx_store import acquire_scope_lock, execute_tx_plan
+from kelva.adapters.tx_store import execute_tx_plan
 from kelva.cli.common import (
     build_global_targets,
     build_repo_targets,
@@ -29,10 +21,11 @@ from kelva.cli.common import (
     run_preflight,
     split_csv,
 )
-from kelva.core.manage_models import ManagePlan, OwnershipRecord
+from kelva.cli.plugin_exec import emit_manage_result as _emit_manage_result
+from kelva.cli.plugin_exec import execute_plugin_ops as _execute_plugin_ops
+from kelva.core.manage_models import ManagePlan
 from kelva.core.manager import (
     build_status_report,
-    format_host_plugin_selector,
     parse_target_hosts,
     plan_plugin_install,
     plan_plugin_remove,
@@ -45,104 +38,8 @@ from kelva.core.models import (
     EffectiveHostState,
     HostId,
     KelvaError,
-    KitManifest,
 )
-from kelva.core.redact import redact_text
 from kelva.core.tx_planner import plan_install, plan_reconcile
-
-
-def _persist_records_safe(
-    roots: IsolatedRoots,
-    records: tuple[OwnershipRecord, ...],
-    recovery_lines: list[str],
-    context: str,
-) -> bool:
-    if not records:
-        return True
-    try:
-        save_ownership_records(roots, records)
-        return True
-    except (KelvaError, OSError) as exc:
-        recovery_lines.append(f"所有权台账写入失败（{context}）：{exc}；请核对已完成宿主变更后重跑 status")
-        return False
-
-
-def _execute_plugin_ops(
-    roots: IsolatedRoots,
-    manifest: KitManifest,
-    plan: ManagePlan,
-    *,
-    source_root: Path | None,
-) -> tuple[bool, list[OwnershipRecord], list[dict[str, object]], list[str]]:
-    """Run planned host CLI plugin operations under global lock without fake rollback."""
-    comp_map = manifest.component_map()
-    all_records: list[OwnershipRecord] = []
-    op_results: list[dict[str, object]] = []
-    recovery_lines: list[str] = []
-    had_failure = False
-
-    with acquire_scope_lock(roots, "global", None):
-        # Validate ledger path & existing contents BEFORE mutating any host plugin state.
-        validate_ownership_ledger(roots)
-        for op in plan.plugin_ops:
-            comp = comp_map[op.component_id]
-            if op.action == "install":
-                slot_res = ensure_source_slot(roots, comp, hosts=(op.host,), source_root=source_root)
-                if slot_res.status == "SKIPPED" or slot_res.slot_dir is None:
-                    op_results.append(
-                        {"host": op.host, "componentId": op.component_id, "action": op.action, "status": "SKIPPED", "detail": slot_res.detail}
-                    )
-                    continue
-                res = run_host_plugin_install(op.host, comp, slot_res.slot_dir, isolated_roots=roots)
-                all_records.extend(res.ownership_records)
-                ledger_ok = _persist_records_safe(roots, res.ownership_records, recovery_lines, f"{op.host}:{op.component_id}")
-                op_results.append(
-                    {
-                        "host": op.host,
-                        "componentId": op.component_id,
-                        "action": op.action,
-                        "status": res.status,
-                        "detail": res.detail,
-                        "commandsRun": list(res.commands_run),
-                    }
-                )
-                if res.status == "FAIL" or not ledger_ok:
-                    had_failure = True
-                    if res.manual_command:
-                        recovery_lines.append(f"恢复建议（{op.host}:{op.component_id}）：{res.manual_command}")
-                    break
-            elif op.action == "enable":
-                selector = format_host_plugin_selector(op.host, comp)
-                res_en = run_host_plugin_action(op.host, "enable", selector, isolated_roots=roots)
-                op_results.append(
-                    {"host": op.host, "componentId": op.component_id, "action": op.action, "status": res_en.status, "detail": res_en.detail}
-                )
-                if res_en.status == "FAIL":
-                    had_failure = True
-                    if res_en.manual_command:
-                        recovery_lines.append(f"恢复建议（{op.host}:{op.component_id}）：{res_en.manual_command}")
-                    break
-            elif op.action == "uninstall":
-                res_un = run_host_plugin_uninstall(op.host, comp, isolated_roots=roots)
-                all_records.extend(res_un.ownership_records)
-                ledger_ok = _persist_records_safe(roots, res_un.ownership_records, recovery_lines, f"{op.host}:{op.component_id}")
-                op_results.append(
-                    {
-                        "host": op.host,
-                        "componentId": op.component_id,
-                        "action": op.action,
-                        "status": res_un.status,
-                        "detail": res_un.detail,
-                        "commandsRun": list(res_un.commands_run),
-                    }
-                )
-                if res_un.status == "FAIL" or not ledger_ok:
-                    had_failure = True
-                    if res_un.manual_command:
-                        recovery_lines.append(f"恢复建议（{op.host}:{op.component_id}）：{res_un.manual_command}")
-                    break
-
-    return had_failure, all_records, op_results, recovery_lines
 
 
 def _emit_manage_plan(plan: ManagePlan, *, as_json: bool) -> int:
@@ -151,50 +48,6 @@ def _emit_manage_plan(plan: ManagePlan, *, as_json: bool) -> int:
     else:
         print(render_manage_plan_text(plan))
     return plan.exit_code
-
-
-def _emit_manage_result(
-    *,
-    action: str,
-    exit_code: int,
-    error_code: str | None,
-    message: str,
-    op_results: list[dict[str, object]],
-    records: list[OwnershipRecord],
-    manual_steps: list[dict[str, object]],
-    skipped_hosts: tuple[str, ...],
-    post_install_notes: tuple[str, ...],
-    tx_result: dict[str, object] | None,
-    recovery_lines: list[str],
-    as_json: bool,
-) -> int:
-    if as_json:
-        payload: dict[str, object] = {
-            "schema": "kelva.manage_result/v1",
-            "action": action,
-            "exitCode": exit_code,
-            "message": redact_text(message),
-            "pluginOps": op_results,
-            "ownershipRecords": [rec.to_dict() for rec in records],
-            "manualCliSteps": manual_steps,
-            "skippedHosts": list(skipped_hosts),
-            "postInstallNotes": list(post_install_notes),
-            "txResult": tx_result,
-        }
-        if error_code is not None:
-            payload["errorCode"] = error_code
-        emit_json(payload)
-    else:
-        print(redact_text(message))
-        for item in op_results:
-            print(f"  - [{item['host']}] {item['componentId']} ({item['action']}): {item['status']} ({item['detail']})")
-        for step in manual_steps:
-            print(f"  - CLI {step['componentId']} ({step['status']}): {step['command']}")
-        for note in post_install_notes:
-            print(f"  - 提醒：{note}")
-    for line in recovery_lines:
-        print(line, file=sys.stderr)
-    return exit_code
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -256,7 +109,7 @@ def cmd_add(args: argparse.Namespace) -> int:
             return _emit_manage_plan(manage_plan, as_json=args.json)
 
         had_failure, records, op_results, recovery_lines = _execute_plugin_ops(
-            roots, manifest, manage_plan, source_root=source_root
+            roots, manifest, manage_plan.plugin_ops, source_root=source_root
         )
         tx_result_dict: dict[str, object] | None = None
         exit_code = EXIT_CONFLICT_OR_FAIL if had_failure else EXIT_OK
@@ -320,7 +173,7 @@ def cmd_remove(args: argparse.Namespace) -> int:
             return _emit_manage_plan(manage_plan, as_json=args.json)
 
         had_failure, records, op_results, recovery_lines = _execute_plugin_ops(
-            roots, manifest, manage_plan, source_root=None
+            roots, manifest, manage_plan.plugin_ops, source_root=None
         )
         tx_result_dict: dict[str, object] | None = None
         exit_code = EXIT_CONFLICT_OR_FAIL if had_failure else EXIT_OK
@@ -414,7 +267,7 @@ def cmd_install(args: argparse.Namespace) -> int:
         plugin_orch_summary: dict[str, object] | None = None
         if manage_plan is not None:
             had_fail, records, op_results, orch_recovery = _execute_plugin_ops(
-                roots, manifest, manage_plan, source_root=source_root
+                roots, manifest, manage_plan.plugin_ops, source_root=source_root
             )
             plugin_orch_summary = {
                 "pluginOps": op_results,

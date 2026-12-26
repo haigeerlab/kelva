@@ -25,6 +25,7 @@ from kelva.cli.common import (
     split_csv,
 )
 from kelva.cli.manage import cmd_add, cmd_install, cmd_remove, cmd_status
+from kelva.cli.setup_upgrade import register_setup_upgrade_subparsers
 from kelva.core.conflicts import canonical_plugin_id
 from kelva.core.manifest import render_managed_block, resolve_selection
 from kelva.core.models import (
@@ -464,6 +465,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_smk.add_argument("--repo", default=None, help="Optional target repository directory (repo-scoped).")
     p_smk.add_argument("--json", action="store_true", help="Emit kelva.smoke_report/v1 JSON.")
     p_smk.set_defaults(func=_cmd_smoke)
+    register_setup_upgrade_subparsers(sub)
     return parser
 
 

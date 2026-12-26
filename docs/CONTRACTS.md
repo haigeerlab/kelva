@@ -216,3 +216,8 @@
 - `kelva.manage_plan/v1`（`kelva add` / `remove` 预览）：含 `action`、`requestedIds`、`targetHosts`、`pluginOps[]`、`manualCliSteps[]`、`skippedHosts[]`、`postInstallNotes[]`、`txPlan`、`proceed`、`exitCode`、`errorCode`、`message`。
 - `kelva.manage_result/v1`（`kelva add` / `remove --yes` 执行回执，以及 `install` 编排失败中断回执）：含 `action`、`ownershipRecords[]`、`manualCliSteps[]`、`skippedHosts[]`、`postInstallNotes[]`、`txResult`、`exitCode`、`errorCode`、`message`。
 - `kelva install` 对外 JSON 契约保持向后兼容：预览固定返回 `kelva.tx_plan/v1`（编排预览可选挂在 `pluginOrchestrationPlan`），成功执行固定返回 `kelva.tx_manifest/v1`（编排回执可选挂在 `pluginOrchestration`），并在编排后重新探测宿主真实启停状态写入受管块。
+
+### 5.5 V1.2 交互向导与锁 SHA 升级 Schema
+
+- `kelva.setup_plan/v1`（`kelva setup --json` 只读预览；禁止向 `stdout` 输出 TUI 帧）：含 `kitVersion`、`targetHosts`、`skippedHosts`、`toAdd`、`toRemove`、`addOps[]`、`removeOps[]`、`manualCliSteps[]`、`postInstallNotes[]`、`proceed`、`exitCode`、`errorCode`、`message`。交互模式支持纯标准库 `termios`/`tty` ANSI 勾选与非 TTY 纯编号降级，DAG 正逆向闭环，默认 `N` 取消，确认后复验 preflight 与台账并在单次 `global.lock` 内按「先 `remove` 后 `add`」执行并自动 `reconcile` 受管规则块。
+- `kelva.upgrade_plan/v1`（`kelva upgrade [--dry-run] --json`）：含 `kitVersion`、`targetHosts`、`adopt`、`items[]`（`status` 取 `upgrade` / `adopt_upgrade` / `up_to_date` / `skipped_unmanaged` / `skipped_disabled` / `manual_migration_required`）、`pluginOps[]`、`manualCliSteps[]`、`skippedHosts[]`、`proceed`、`exitCode`、`errorCode`、`message`。严格依据 `ownership.json` 中有效受管记录（`createdByKelva=true`、`status="PASS"`、`detail!="removed"` 且含 40 位 `commit`）判定升级；默认跳过未纳管手工存量插件，`--adopt` 对 AGY 可直接纳管、对未受管 marketplace 的 Claude/Codex 前置分流 `manual_migration_required` 并给出完整手工迁移指令，绝不盲删用户共享 marketplace。
