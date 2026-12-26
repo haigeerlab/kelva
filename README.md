@@ -23,7 +23,15 @@ PYTHONPATH=src python3 -B -m kelva manifest render --profile standard --host agy
 # 在隔离 HOME 下运行只读离线预检
 PYTHONPATH=src python3 -B -m kelva doctor --home /tmp/kelva-isolated-home --json
 
-# 分级安装（支持 --strategy A|B|C|D、--dry-run、--yes，无 --force）
+# 查看 8 个生态组件在三宿主/CLI 的中文状态总表（只读，别名 list）
+PYTHONPATH=src python3 -B -m kelva status --home /tmp/kelva-isolated-home --json
+
+# 增量安装/卸载所选插件本体并自动调和受管块（可传 --source-root 指向离线 Git 源仓）
+PYTHONPATH=src python3 -B -m kelva add delegate --home /tmp/kelva-isolated-home --source-root /tmp/repos --dry-run --json
+PYTHONPATH=src python3 -B -m kelva add delegate --home /tmp/kelva-isolated-home --source-root /tmp/repos --yes --json
+PYTHONPATH=src python3 -B -m kelva remove delegate --home /tmp/kelva-isolated-home --yes --json
+
+# 分级安装（支持 --strategy A|B|C|D、--rules-only、--source-root、--dry-run、--yes，无 --force）
 PYTHONPATH=src python3 -B -m kelva install --home /tmp/kelva-isolated-home --profile lite --yes --json
 
 # 幂等调和、卸载与字节级回滚

@@ -54,6 +54,7 @@
 ### 1.1 硬校验规则
 
 - `schemaVersion` 必须为整数 `1`；未知顶层字段或未知 `components[].kind`（仅允许 `plugin` / `cli` / `upstream`）抛 `MF_SCHEMA_INVALID`。
+- 向后兼容可选字段：`components[].summary`、`components[].recommendedFor`、`components[].install`（白名单键：`driver`、`marketplaceName`、`pluginName`、`agySubdir`、`claudeSubdir`、`codexSubdir`、`packageName`、`entryBin`、`postInstallNotes`；`subdir` 须为相对路径且禁 `..`/反斜杠；名称标识符禁前导 `-`）。
 - **供应链锁版本（`MF_UNPINNED_SOURCE`）**：`source` 必须包含 40 位小写十六进制 `commit`（匹配 `^[0-9a-f]{40}$`）；`tag`（匹配 `^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`）仅作人类可读标注，不可替代 `commit`；凡出现 `main`、`master`、`HEAD`、`latest` 或 `curl`/`wget` 脚本 URL 一律拒绝。
 - **无环依赖（`MF_DEPENDENCY_CYCLE`）**：`components[].dependsOn` 必须引用已声明组件且拓扑无环。
 - 示例中的 `commit` 字段在正式 `manifests/kelva.json` 中必须填入经核验的真实 40 位 SHA（不得保留占位零串）。
@@ -208,3 +209,10 @@
 ```
 
 > 另：`manifest` / `install --dry-run` / `reconcile --dry-run` / `uninstall` 均输出稳定 JSON（`kelva.manifest_result/v1`、`kelva.tx_plan/v1`），含 `schema`、`exitCode`、`changedPaths` 与 `unifiedDiff` 摘要。
+
+### 5.4 V1.1 插件管理输出 Schema
+
+- `kelva.status_report/v1`（`kelva status` / `kelva list`）：含 `kelvaVersion`、`availableHosts`、`components[]`（`id`、`kind`、`profiles`、`summary`、`recommendedFor`、`hostStates`、`cliState`、`contractOk`、`installedVersion`、`expectedTag`、`manualInstallCommand`）与 `exitCode`。
+- `kelva.manage_plan/v1`（`kelva add` / `remove` 预览）：含 `action`、`requestedIds`、`targetHosts`、`pluginOps[]`、`manualCliSteps[]`、`skippedHosts[]`、`postInstallNotes[]`、`txPlan`、`proceed`、`exitCode`、`errorCode`、`message`。
+- `kelva.manage_result/v1`（`kelva add` / `remove --yes` 执行回执，以及 `install` 编排失败中断回执）：含 `action`、`ownershipRecords[]`、`manualCliSteps[]`、`skippedHosts[]`、`postInstallNotes[]`、`txResult`、`exitCode`、`errorCode`、`message`。
+- `kelva install` 对外 JSON 契约保持向后兼容：预览固定返回 `kelva.tx_plan/v1`（编排预览可选挂在 `pluginOrchestrationPlan`），成功执行固定返回 `kelva.tx_manifest/v1`（编排回执可选挂在 `pluginOrchestration`），并在编排后重新探测宿主真实启停状态写入受管块。

@@ -397,7 +397,7 @@ def _rollback_snapshot(
         if transition.before == transition.after:
             continue
         reverse_action = "enable" if transition.before == "enabled" else "disable"
-        res = run_host_plugin_action(transition.host, reverse_action, transition.plugin)
+        res = run_host_plugin_action(transition.host, reverse_action, transition.plugin, isolated_roots=roots)
         if res.status != "PASS":
             ok = False
             cmd = format_manual_plugin_command(transition.host, reverse_action, transition.plugin)
@@ -601,7 +601,7 @@ def execute_tx_plan(
                 manifest = TxManifest(**{**manifest.__dict__, "plugin_transitions": tuple(updated_transitions)})
                 _save_manifest(tx_root, tx_dir, manifest)
 
-                cli_res = run_host_plugin_action(act.host, act.action, act.plugin)
+                cli_res = run_host_plugin_action(act.host, act.action, act.plugin, isolated_roots=roots)
                 if cli_res.status == "PASS":
                     updated_transitions[idx] = PluginTransitionRecord(
                         host=act.host,

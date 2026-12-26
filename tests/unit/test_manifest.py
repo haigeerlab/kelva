@@ -162,6 +162,43 @@ class ManifestTests(unittest.TestCase):
         with self.assertRaises(KelvaError):
             resolve_selection(manifest)
 
+    def test_v11_install_spec_validation_and_backcompat(self) -> None:
+        base = _load_official_raw()
+        manifest = parse_manifest(base)
+        for comp in manifest.components:
+            self.assertIsNotNone(comp.install)
+            self.assertTrue(comp.summary)
+            self.assertTrue(comp.recommended_for)
+
+        # Backwards compatible when V1.1 optional fields are omitted.
+        stripped = copy.deepcopy(base)
+        for item in stripped["components"]:
+            item.pop("summary", None)
+            item.pop("recommendedFor", None)
+            item.pop("install", None)
+        compat = parse_manifest(stripped)
+        self.assertIsNone(compat.components[0].install)
+        self.assertEqual(compat.components[0].summary, "")
+
+        # Negative cases for install spec & path traversal / leading-dash rejection.
+        bad_install_cases: list[dict] = []
+        c1 = copy.deepcopy(base); c1["components"][3]["install"] = "bad"; bad_install_cases.append(c1)
+        c2 = copy.deepcopy(base); c2["components"][3]["install"]["unknown"] = 1; bad_install_cases.append(c2)
+        c3 = copy.deepcopy(base); c3["components"][3]["install"]["driver"] = "other"; bad_install_cases.append(c3)
+        c4 = copy.deepcopy(base); c4["components"][3]["install"]["pluginName"] = "-bad"; bad_install_cases.append(c4)
+        c5 = copy.deepcopy(base); c5["components"][3]["install"]["marketplaceName"] = "-mkt"; bad_install_cases.append(c5)
+        c6 = copy.deepcopy(base); c6["components"][3]["install"]["agySubdir"] = "../escape"; bad_install_cases.append(c6)
+        c7 = copy.deepcopy(base); c7["components"][3]["install"]["claudeSubdir"] = "/abs"; bad_install_cases.append(c7)
+        c8 = copy.deepcopy(base); c8["components"][3]["install"]["codexSubdir"] = "a\\b"; bad_install_cases.append(c8)
+        c9 = copy.deepcopy(base); c9["components"][3]["install"]["agySubdir"] = "a//b"; bad_install_cases.append(c9)
+        c10 = copy.deepcopy(base); c10["components"][0]["install"]["entryBin"] = "-cli"; bad_install_cases.append(c10)
+        c11 = copy.deepcopy(base); c11["components"][0]["summary"] = 123; bad_install_cases.append(c11)
+        c12 = copy.deepcopy(base); c12["components"][0]["recommendedFor"] = []; bad_install_cases.append(c12)
+        for idx, case in enumerate(bad_install_cases):
+            with self.assertRaises(KelvaError, msg=f"bad_install_{idx}") as ctx:
+                parse_manifest(case)
+            self.assertEqual(ctx.exception.code, "MF_SCHEMA_INVALID")
+
     def test_all_profiles_and_subsets_respect_budget_and_zero_absent_mentions(self) -> None:
         manifest = parse_manifest(_load_official_raw())
         all_ids = [comp.id for comp in manifest.components]

@@ -8,7 +8,7 @@ import signal
 import subprocess
 import sys
 
-DEFAULT_PROBE_CLIS: tuple[str, ...] = ("git", "gh", "ruff", "node", "arch-harness", "claude", "codex")
+DEFAULT_PROBE_CLIS: tuple[str, ...] = ("git", "gh", "ruff", "node", "arch-harness", "role-hub", "claude", "codex")
 
 
 def probe_python_version() -> tuple[int, int, int]:

@@ -50,7 +50,17 @@
       "capabilities": ["floor_check", "structure_check", "staged_gates"],
       "fallbackSkills": ["constraint-driven-development"],
       "fallbackAgents": [],
-      "optional": false
+      "optional": false,
+      "summary": "语言无关仓内工程护栏主板（floor/structure/gate）",
+      "recommendedFor": "所有需要底线与分层门禁的仓库",
+      "install": {
+        "driver": "python_cli",
+        "packageName": "arch-harness",
+        "entryBin": "arch-harness",
+        "postInstallNotes": [
+          "在项目根目录运行 arch-harness init --profile lite --dry-run 预览接入"
+        ]
+      }
     },
     {
       "id": "agent-skills",
@@ -70,7 +80,17 @@
       "capabilities": ["methodology_skills", "specialist_agents"],
       "fallbackSkills": [],
       "fallbackAgents": [],
-      "optional": false
+      "optional": false,
+      "summary": "上游通用工程方法论 Skill 与 5 专家子代理兜底库",
+      "recommendedFor": "所有三宿主用户（必装基线）",
+      "install": {
+        "driver": "host_plugin",
+        "marketplaceName": "agent-skills",
+        "pluginName": "agent-skills",
+        "agySubdir": ".",
+        "claudeSubdir": ".",
+        "codexSubdir": "."
+      }
     },
     {
       "id": "autopilot",
@@ -90,7 +110,17 @@
       "capabilities": ["governance", "t4_guard", "pr_lifecycle"],
       "fallbackSkills": ["git-workflow-and-versioning"],
       "fallbackAgents": [],
-      "optional": true
+      "optional": true,
+      "summary": "研发治理、T4 防自放权门禁、PR 闭环与发版驱动",
+      "recommendedFor": "长期维护的业务仓或插件仓",
+      "install": {
+        "driver": "host_plugin",
+        "marketplaceName": "autopilot-marketplace",
+        "pluginName": "autopilot",
+        "agySubdir": "plugins/autopilot",
+        "claudeSubdir": ".",
+        "codexSubdir": "."
+      }
     },
     {
       "id": "delegate",
@@ -110,7 +140,20 @@
       "capabilities": ["cross_vendor_review", "scoped_delegation"],
       "fallbackSkills": ["code-review-and-quality"],
       "fallbackAgents": ["code-reviewer"],
-      "optional": true
+      "optional": true,
+      "summary": "异厂商只读红线终检与受控单次委托执行",
+      "recommendedFor": "需要合并前跨模型独立审查的仓库",
+      "install": {
+        "driver": "host_plugin",
+        "marketplaceName": "delegate-marketplace",
+        "pluginName": "delegate",
+        "agySubdir": "plugins/delegate",
+        "claudeSubdir": ".",
+        "codexSubdir": ".",
+        "postInstallNotes": [
+          "安装后执行 /delegate:doctor 核对异厂商审查后端登录态"
+        ]
+      }
     },
     {
       "id": "spec-guard",
@@ -130,7 +173,17 @@
       "capabilities": ["multi_module_spec", "phase_hints"],
       "fallbackSkills": ["spec-driven-development"],
       "fallbackAgents": [],
-      "optional": true
+      "optional": true,
+      "summary": "多模块 Spec/Task 目录隔离与只读阶段提示",
+      "recommendedFor": "跨周推进的多模块大仓",
+      "install": {
+        "driver": "host_plugin",
+        "marketplaceName": "spec-guard-marketplace",
+        "pluginName": "spec-guard",
+        "agySubdir": "plugins/spec-guard",
+        "claudeSubdir": ".",
+        "codexSubdir": "."
+      }
     },
     {
       "id": "kb",
@@ -150,7 +203,20 @@
       "capabilities": ["knowledge_ask", "knowledge_save"],
       "fallbackSkills": ["documentation-and-adrs"],
       "fallbackAgents": [],
-      "optional": true
+      "optional": true,
+      "summary": "个人跨项目已验证经验与技术决策本地知识库",
+      "recommendedFor": "多项目长期沉淀踩坑与 ADR 的开发者",
+      "install": {
+        "driver": "host_plugin",
+        "marketplaceName": "kb-marketplace",
+        "pluginName": "kb",
+        "agySubdir": "plugins/kb",
+        "claudeSubdir": ".",
+        "codexSubdir": ".",
+        "postInstallNotes": [
+          "安装后运行 kb.py config set-vault <vault> --confirm 指向个人知识库目录"
+        ]
+      }
     },
     {
       "id": "agent-relay",
@@ -170,7 +236,20 @@
       "capabilities": ["cross_host_relay"],
       "fallbackSkills": ["planning-and-task-breakdown"],
       "fallbackAgents": [],
-      "optional": true
+      "optional": true,
+      "summary": "同机跨宿主会话实时双向传话信箱（SQLite MCP）",
+      "recommendedFor": "同机同时运行多宿主会话联调的用户",
+      "install": {
+        "driver": "host_plugin",
+        "marketplaceName": "agent-relay-marketplace",
+        "pluginName": "agent-relay",
+        "agySubdir": "plugins/agent-relay",
+        "claudeSubdir": ".",
+        "codexSubdir": ".",
+        "postInstallNotes": [
+          "首次使用请在会话内检查 agent-relay 状态以初始化本机信箱运行时"
+        ]
+      }
     },
     {
       "id": "role-hub",
@@ -190,7 +269,17 @@
       "capabilities": ["async_role_gateway"],
       "fallbackSkills": ["planning-and-task-breakdown"],
       "fallbackAgents": [],
-      "optional": true
+      "optional": true,
+      "summary": "外部异步多角色协作网关与 Issue/PR 签收协议",
+      "recommendedFor": "需要 Telegram + GitHub 多角色自动派单的团队",
+      "install": {
+        "driver": "python_cli",
+        "packageName": "role-hub",
+        "entryBin": "role-hub",
+        "postInstallNotes": [
+          "请手工配置 ~/.role-hub/tg.token (0600) 与 ~/.role-hub/projects.yaml，严禁入仓"
+        ]
+      }
     }
   ]
 }

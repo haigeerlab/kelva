@@ -7,10 +7,11 @@ import re
 from typing import Any
 
 from kelva.core.managed_block import build_managed_block
+from kelva.core.manifest_install import parse_install_spec
 from kelva.core.models import (
+    CONTRACT_TYPES,
     EXIT_BLOCK_OR_PROTOCOL,
     HOST_IDS,
-    CONTRACT_TYPES,
     ComponentContract,
     ComponentKind,
     ComponentSource,
@@ -37,6 +38,9 @@ _COMPONENT_KEYS = frozenset(
         "fallbackSkills",
         "fallbackAgents",
         "optional",
+        "summary",
+        "recommendedFor",
+        "install",
     }
 )
 _SOURCE_KEYS = frozenset({"repo", "tag", "commit"})
@@ -294,6 +298,19 @@ def parse_manifest(raw: dict[str, Any]) -> KitManifest:
         optional = item.get("optional", False)
         if not isinstance(optional, bool):
             raise _schema_error(f"Component '{cid}' optional must be a boolean")
+        raw_summary = item.get("summary")
+        summary = ""
+        if raw_summary is not None:
+            if not isinstance(raw_summary, str):
+                raise _schema_error(f"Component '{cid}' summary must be a string")
+            summary = raw_summary.strip()
+        raw_rec = item.get("recommendedFor")
+        recommended_for = ""
+        if raw_rec is not None:
+            if not isinstance(raw_rec, str):
+                raise _schema_error(f"Component '{cid}' recommendedFor must be a string")
+            recommended_for = raw_rec.strip()
+        install_spec = parse_install_spec(item.get("install"), cid)
         components.append(
             ComponentSpec(
                 id=cid,
@@ -306,6 +323,9 @@ def parse_manifest(raw: dict[str, Any]) -> KitManifest:
                 fallback_skills=_require_str_tuple(item.get("fallbackSkills", []), f"{cid}.fallbackSkills"),
                 fallback_agents=_require_str_tuple(item.get("fallbackAgents", []), f"{cid}.fallbackAgents"),
                 optional=optional,
+                summary=summary,
+                recommended_for=recommended_for,
+                install=install_spec,
             )
         )
 
