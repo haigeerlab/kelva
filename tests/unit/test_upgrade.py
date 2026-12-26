@@ -137,7 +137,7 @@ class UpgradeUnitTests(unittest.TestCase):
             # Managed & outdated on claude WITH managed marketplace -> upgrade
             OwnershipRecord(
                 "claude", "marketplace", "autopilot-marketplace", "autopilot", True, SHA_OLD,
-                source_slot=f"/home/.kelva/sources/autopilot/{SHA_OLD}", status="PASS", detail="added",
+                source_slot=f"<home>/.kelva/sources/autopilot/{SHA_OLD}", status="PASS", detail="added",
             ),
             OwnershipRecord("claude", "plugin", "autopilot@autopilot-marketplace", "autopilot", True, SHA_OLD, status="PASS", detail="installed"),
             # Managed & outdated on codex WITHOUT managed marketplace -> manual_migration_required
@@ -197,7 +197,7 @@ class UpgradeUnitTests(unittest.TestCase):
             ownership_records=[
                 OwnershipRecord(
                     "claude", "marketplace", "agent-skills", "agent-skills", True, SHA_OLD,
-                    source_slot=f"/home/.kelva/sources/agent-skills/{SHA_OLD}", status="PASS", detail="added",
+                    source_slot=f"<home>/.kelva/sources/agent-skills/{SHA_OLD}", status="PASS", detail="added",
                 )
             ],
             cli_versions={}, adopt=True,
