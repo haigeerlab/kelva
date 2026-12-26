@@ -61,7 +61,7 @@ arch-harness check --stage final --json
 
 ## 验收与边界说明
 
-- 已自动化验证（`PASS`）：本地 `ruff`、`Python 3.10` / `3.14` 单测与集成测试（`core/` 分支覆盖率 `>= 95%`）、`verify-container.sh --local-sandbox`、假 CLI `smoke --run-live`（含 `--repo` 只读规则投放与越界 symlink 拒载）、`arch-harness check --stage final`、GitHub Actions CI（`Python 3.10` / `3.12` + `t4-guard` + `autopilot-rules`），以及真实 Docker 断网容器矩阵（`--network none`、非 root `kelva-tester`、`Python 3.10` / `3.12`：6 步 E2E、76/76 单测、`0o600` 权限位往返、动态组合/`reconcile`/`uninstall`、离线 `doctor --online` 降级与 Linux 越界 symlink 防护）。
+- 已自动化验证（`PASS`）：本地 `ruff`、`Python 3.10` / `3.14` 单测与集成测试（`core/` 分支覆盖率 `>= 95%`）、`verify-container.sh --local-sandbox`、假 CLI `smoke --run-live`（含 `--repo` 只读规则投放与越界 symlink 拒载）、`arch-harness check --stage final`、GitHub Actions CI（`Python 3.10` / `3.12` + `t4-guard` + `autopilot-rules`），以及真实 Docker 断网容器矩阵（`--network none`、非 root `kelva-tester`、`Python 3.10.22` / `3.12.16`：6 步 E2E、119/119 全量测试、非 editable wheel 离线安装后于 `/tmp` 实跑 `manifest validate`/`doctor`/`status`/`setup --dry-run --json`/`upgrade --dry-run --json` 全绿）。
 - 当前诚实标注 `SKIPPED`（待真机环境按需补验）：纯净 macOS VM 快照验收清单（[MACOS-VM-CHECKLIST.md](./scripts/vm-verify/MACOS-VM-CHECKLIST.md)）及已登录真实宿主的 `kelva smoke --run-live`。
 - 已知判定边界：`post-smoke` 中 `3B` 最终文本的审批等待 / 绕过判定采用轻量正则启发式（已覆盖常见拒绝、双重否定与否定等待措辞，但开放自然语言边角组合属已知限制，必要时可辅以人工复核轨迹）。
 
