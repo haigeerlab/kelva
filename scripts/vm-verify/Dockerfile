@@ -7,7 +7,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --shell /bin/bash kelva-tester
+    && useradd --create-home --shell /bin/bash kelva-tester \
+    && mkdir -p /workspace/kelva \
+    && chown kelva-tester:kelva-tester /workspace/kelva
 
 WORKDIR /workspace/kelva
 COPY --chown=kelva-tester:kelva-tester . /workspace/kelva
