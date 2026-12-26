@@ -72,6 +72,42 @@ class ManifestCliTests(unittest.TestCase):
         self.assertNotIn("delegate", block["text"])
         self.assertIn("code-review-and-quality", block["text"])
 
+    def test_manifest_store_prefers_bundled_wheel_and_falls_back_to_repo(self) -> None:
+        from kelva.adapters.manifest_store import default_manifest_path, load_manifest
+
+        official_text = OFFICIAL_MANIFEST_PATH.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # Simulated non-editable wheel install (no repo-root manifests/kelva.json).
+            fake_wheel_adapter = root / "site-packages" / "kelva" / "adapters" / "manifest_store.py"
+            fake_wheel_adapter.parent.mkdir(parents=True)
+            bundled_manifest = root / "site-packages" / "kelva" / "_bundled_manifests" / "kelva.json"
+            bundled_manifest.parent.mkdir(parents=True)
+            bundled_manifest.write_text(official_text, encoding="utf-8")
+
+            resolved_wheel = default_manifest_path(anchor=fake_wheel_adapter)
+            self.assertEqual(resolved_wheel, bundled_manifest.resolve())
+            loaded = load_manifest(None, anchor=fake_wheel_adapter)
+            self.assertEqual(loaded.kit_version, "1.0.0")
+
+            # Simulated source checkout (no _bundled_manifests directory).
+            fake_repo_adapter = root / "repo" / "src" / "kelva" / "adapters" / "manifest_store.py"
+            fake_repo_adapter.parent.mkdir(parents=True)
+            repo_manifest = root / "repo" / "manifests" / "kelva.json"
+            repo_manifest.parent.mkdir(parents=True)
+            repo_manifest.write_text(official_text, encoding="utf-8")
+
+            resolved_repo = default_manifest_path(anchor=fake_repo_adapter)
+            self.assertEqual(resolved_repo, repo_manifest.resolve())
+
+    def test_pyproject_bundles_official_manifest(self) -> None:
+        pyproject_text = (OFFICIAL_MANIFEST_PATH.parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('"kelva._bundled_manifests"', pyproject_text)
+        self.assertIn('"kelva._bundled_manifests" = "manifests"', pyproject_text)
+        self.assertIn("[tool.setuptools.package-data]", pyproject_text)
+        self.assertIn('"kelva.json"', pyproject_text)
+
 
 if __name__ == "__main__":
     unittest.main()
