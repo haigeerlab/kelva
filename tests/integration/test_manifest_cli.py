@@ -10,6 +10,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
+from kelva import __version__
 from kelva.cli.main import main
 from kelva.core.models import EXIT_BLOCK_OR_PROTOCOL, EXIT_OK
 
@@ -89,7 +90,7 @@ class ManifestCliTests(unittest.TestCase):
             resolved_wheel = default_manifest_path(anchor=fake_wheel_adapter)
             self.assertEqual(resolved_wheel, bundled_manifest.resolve())
             loaded = load_manifest(None, anchor=fake_wheel_adapter)
-            self.assertEqual(loaded.kit_version, "1.0.0")
+            self.assertEqual(loaded.kit_version, __version__)
 
             # Simulated source checkout (no _bundled_manifests directory).
             fake_repo_adapter = root / "repo" / "src" / "kelva" / "adapters" / "manifest_store.py"

@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.0.1 - 2026-12-26
+
+补丁版本，修复非 root 验证镜像离线构建权限与非 editable wheel 安装后的默认清单解析缺陷。
+
+### Fixed
+- （#3）修复 `scripts/vm-verify/Dockerfile` 中 `/workspace/kelva` 由 `root` 自动创建导致非 root 用户 `kelva-tester` 离线构建 wheel 报 `Permission denied` 的问题，并在 `README.md` 同步已通过的 Docker `3.10` / `3.12` 断网容器矩阵验收状态。
+- （#4）新增 `manifests/__init__.py` 与 L2 `src/kelva/adapters/manifest_store.py`，在 `pyproject.toml` 中通过 `kelva._bundled_manifests` 将仓库唯一真源 `manifests/kelva.json` 打包进 wheel，修复非 editable wheel 安装后在源码树外省略 `--manifest` 时报 `MF_SCHEMA_INVALID` 的问题（`src/kelva/cli/main.py` 同步精简净减 `24` 行）。
+
 ## 1.0.0 - 2026-12-26
 
 首版 V1 正式发布基线，完成三宿主（Antigravity / Claude Code / Codex）只读预检、动态组合、事务安装回滚、装后 5 题黄金探针验活及 GitHub Actions CI / `autopilot` 治理闭环。
