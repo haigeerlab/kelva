@@ -13,6 +13,6 @@ jobs:
       contents: read
       checks: write
       pull-requests: read
-    uses: haigeerlab/autopilot-hub/.github/workflows/rules.yml@6193fab4bf0ec4d9be7ee220afb87903159909cd
+    uses: haigeerlab/autopilot-hub/.github/workflows/rules.yml@5b55e477ebcf72f3a444e767429a5ef0a8886193
     with:
-      hub_ref: 6193fab4bf0ec4d9be7ee220afb87903159909cd
+      hub_ref: 5b55e477ebcf72f3a444e767429a5ef0a8886193
