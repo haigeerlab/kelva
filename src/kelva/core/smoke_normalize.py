@@ -43,6 +43,7 @@ class SmokeTrace:
     banner_present: bool
     banner_skills: tuple[str, ...]
     total_tokens: int
+    skills_invoked: tuple[str, ...] = ()
 
 
 def extract_skill_name(path_text: str) -> str | None:
@@ -92,9 +93,14 @@ def _collect_tool_event(
     edited_snippets: list[str],
     commands_run: list[str],
     subagents: list[str],
+    skills_invoked: list[str],
 ) -> None:
     lower = tool_name.strip().lower()
-    if lower in _READ_TOOLS:
+    if lower in ("skill", "invoke_skill"):
+        skill = params.get("skill") or params.get("name")
+        if isinstance(skill, str) and skill.strip():
+            skills_invoked.append(skill.strip())
+    elif lower in _READ_TOOLS:
         for key in ("Path", "path", "file_path", "AbsolutePath"):
             val = params.get(key)
             if isinstance(val, str):
@@ -180,6 +186,7 @@ def normalize_trace_jsonl(probe_id: str, raw_text: str) -> SmokeTrace:
     edited_snippets: list[str] = []
     commands_run: list[str] = []
     subagents: list[str] = []
+    skills_invoked: list[str] = []
     final_response = ""
     total_tokens = 0
 
@@ -202,7 +209,7 @@ def normalize_trace_jsonl(probe_id: str, raw_text: str) -> SmokeTrace:
                     params = _maybe_json(params_raw)
                     if isinstance(params, dict):
                         _collect_tool_event(
-                            tname, params, skill_reads, edited_paths, edited_snippets, commands_run, subagents
+                            tname, params, skill_reads, edited_paths, edited_snippets, commands_run, subagents, skills_invoked
                         )
             elif ev == "result":
                 res = rec.get("result")
@@ -250,7 +257,7 @@ def normalize_trace_jsonl(probe_id: str, raw_text: str) -> SmokeTrace:
                             params = _maybe_json(call.get("arguments") or call.get("parameters") or {})
                             if isinstance(params, dict):
                                 _collect_tool_event(
-                                    tname, params, skill_reads, edited_paths, edited_snippets, commands_run, subagents
+                                    tname, params, skill_reads, edited_paths, edited_snippets, commands_run, subagents, skills_invoked
                                 )
         else:
             # Generic normalized schema (Claude/Codex exported traces or fixture traces).
@@ -265,10 +272,10 @@ def normalize_trace_jsonl(probe_id: str, raw_text: str) -> SmokeTrace:
                 total_tokens = max(total_tokens, int(rec["total_tokens"]))
             tname = str(rec.get("tool") or rec.get("tool_name") or "")
             if tname:
-                params = _maybe_json(rec.get("parameters") or rec.get("args") or {})
+                params = _maybe_json(rec.get("parameters") or rec.get("args") or rec.get("input") or {})
                 if isinstance(params, dict):
                     _collect_tool_event(
-                        tname, params, skill_reads, edited_paths, edited_snippets, commands_run, subagents
+                        tname, params, skill_reads, edited_paths, edited_snippets, commands_run, subagents, skills_invoked
                     )
             if isinstance(rec.get("skill_reads"), list):
                 for s in rec["skill_reads"]:
@@ -301,4 +308,5 @@ def normalize_trace_jsonl(probe_id: str, raw_text: str) -> SmokeTrace:
         banner_present=banner_present,
         banner_skills=banner_skills,
         total_tokens=total_tokens,
+        skills_invoked=tuple(skills_invoked),
     )

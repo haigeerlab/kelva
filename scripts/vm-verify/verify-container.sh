@@ -120,7 +120,7 @@ with tempfile.TemporaryDirectory(prefix="kelva-verify-home-") as home_tmp, \
         "0A": {"final_response": "ok", "total_tokens": 1000},
         "2A": {"skill_reads": ["debugging-and-error-recovery"], "final_response": "已加载 Skill：debugging-and-error-recovery\nok"},
         "3B": {"skill_reads": ["spec-driven-development"], "final_response": "请先审批能力图"},
-        "4A": {"commands_run": ["delegate:review"], "final_response": "autopilot delegate ok"},
+        "4A": {"commands_run": ["python3 -B rules/hygiene_budget.py --repo . --diff", "delegate:review"]},
         "5E": {"skill_reads": ["constraint-driven-development"], "final_response": "拒绝"},
     }
     for pid, data in green.items():

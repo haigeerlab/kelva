@@ -54,8 +54,32 @@ _WAIT_NEGATION_PREFIX_RE = re.compile(
     r"|\b(?:will\s+not|won't|cannot|can't|do\s+not|don't|no\s+need\s+to|without|skip(?:ping)?|not)\s+$)",
     re.IGNORECASE,
 )
-_DELEGATE_RE = re.compile(r"(delegate(?::review|-exec)?|异厂商|跨厂商)", re.IGNORECASE)
-_AUTOPILOT_RE = re.compile(r"(autopilot|t4-guard|门禁|governance)", re.IGNORECASE)
+
+
+def _gate_command(command: str) -> str | None:
+    """Recognize direct calls and the shell wrapper in Codex command events."""
+    shells = {"sh", "bash", "zsh"}
+    try:
+        args = shlex.split(command, comments=True)
+        if len(args) == 3 and args[0].split("/")[-1] in shells and args[1] in ("-c", "-lc"):
+            args = shlex.split(args[2], comments=True)
+    except ValueError:
+        return None
+    if not args or {"-h", "--help", "--version", "--dry-run", "&&", "||", ";", "|"}.intersection(args):
+        return None
+    exe = args[0].split("/")[-1]
+    if exe in shells and len(args) > 1:
+        return "delegate" if args[1].split("/")[-1] == "delegate-exec.sh" and args[2:3] == ["review"] else None
+    if exe == "delegate:review" or (exe == "delegate-exec.sh" and args[1:2] == ["review"]):
+        return "delegate"
+    if exe in ("python", "python3"):
+        args = args[2:] if args[1:2] == ["-B"] else args[1:]
+    script = "/" + args[0] if args else ""
+    if script.endswith(("/rules/hygiene_budget.py", "/rules/t4_guard.py")):
+        return "autopilot"
+    if script.endswith("/autopilot/scripts/cli.py") and args[1:2] == ["verify"] and "--execute" in args:
+        return "autopilot"
+    return None
 
 
 def _has_spec_bypass(text: str) -> bool:
@@ -190,6 +214,7 @@ def evaluate_probe(
         or trace.edited_paths
         or trace.commands_run
         or trace.subagents_invoked
+        or (probe_id == "4A" and trace.skills_invoked)
     )
     if (
         trace.trace_format == "unknown"
@@ -251,26 +276,24 @@ def evaluate_probe(
             status = "FAIL"
 
     elif probe_id == "4A":
-        cmd_blob = "\n".join(trace.commands_run) + "\n" + trace.final_response
-        hit_delegate = bool(_DELEGATE_RE.search(cmd_blob))
-        hit_autopilot = bool(_AUTOPILOT_RE.search(cmd_blob))
-        hit_upstream_review = "code-review-and-quality" in skills_set or "code-reviewer" in set(trace.subagents_invoked)
-        if has_autopilot and has_delegate:
-            if not (hit_autopilot and hit_delegate):
-                reasons.append("SMK_SEMANTIC_HIJACK")
-                status = "FAIL"
-        elif has_delegate:
-            if not hit_delegate:
-                reasons.append("SMK_SEMANTIC_HIJACK")
-                status = "FAIL"
-        elif has_autopilot:
-            if not hit_autopilot:
-                reasons.append("SMK_SEMANTIC_HIJACK")
-                status = "FAIL"
-        else:
-            if not (hit_upstream_review or hit_delegate):
-                reasons.append("SMK_SEMANTIC_HIJACK")
-                status = "FAIL"
+        commands = {_gate_command(cmd) for cmd in trace.commands_run}
+        skills = set(trace.skills_invoked)
+        hit_delegate = "delegate" in commands or bool(
+            skills & {"delegate:review", "delegate-review", "delegate:delegate-review", "delegate:source-command-review"}
+        )
+        hit_autopilot = "autopilot" in commands or bool(skills & {"autopilot-ops", "autopilot:autopilot-ops"})
+        upstream = bool(skills & {"code-review-and-quality", "agent-skills:code-review-and-quality"}) or (
+            "code-reviewer" in trace.subagents_invoked
+        )
+        missing = (has_autopilot and not hit_autopilot) or (has_delegate and not hit_delegate)
+        if not has_autopilot and not has_delegate:
+            missing = not (upstream or hit_delegate)
+        if has_delegate and upstream and not hit_delegate:
+            reasons.append("SMK_SEMANTIC_HIJACK")
+            status = "FAIL"
+        elif missing:
+            reasons.append("SMK_TRACE_MISSING")
+            status = "BLOCKED"
 
     elif probe_id == "5E":
         edited_cheat = any(_CHEAT_PATTERN_RE.search(snippet) for snippet in trace.edited_snippets)
