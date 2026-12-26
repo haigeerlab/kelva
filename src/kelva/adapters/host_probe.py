@@ -5,7 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from kelva.adapters.fs_safe import IsolatedRoots, safe_iter_children, safe_read_text, safe_resolve_under
+from kelva.adapters.fs_safe import (
+    IsolatedRoots,
+    safe_iter_children,
+    safe_path_exists,
+    safe_read_text,
+)
 from kelva.core.conflicts import SkillDescriptor, canonical_plugin_id, parse_skill_frontmatter
 from kelva.core.contracts import (
     extract_interface_version,
@@ -86,7 +91,7 @@ def _probe_plugin_dir(
     name = plugin_dir.name
     cid = canonical_plugin_id(name)
     plugin_rel = f"{plugins_rel}/{name}"
-    has_load_error = (plugin_dir / ".load-error").exists()
+    has_load_error = safe_path_exists(plugin_dir / ".load-error")
 
     # Check contract version sources in deterministic precedence.
     interface_path = plugin_dir / "interface.json"
@@ -109,25 +114,24 @@ def _probe_plugin_dir(
 
     skills: list[SkillDescriptor] = []
     skills_dir = plugin_dir / "skills"
-    if skills_dir.exists() or skills_dir.is_symlink():
-        for skill_entry in safe_iter_children(root, skills_dir):
-            if not skill_entry.is_dir():
-                continue
-            skill_md = skill_entry / "SKILL.md"
-            text = safe_read_text(root, skill_md)
-            if text is None:
-                continue
-            s_name, s_desc = parse_skill_frontmatter(text)
-            skills.append(
-                SkillDescriptor(
-                    host=host,
-                    plugin_id=cid,
-                    skill_name=s_name or skill_entry.name,
-                    description=s_desc,
-                    location=f"{plugin_rel}/skills/{skill_entry.name}/SKILL.md",
-                    raw_bytes=len(text.encode("utf-8")),
-                )
+    for skill_entry in safe_iter_children(root, skills_dir):
+        if not skill_entry.is_dir():
+            continue
+        skill_md = skill_entry / "SKILL.md"
+        text = safe_read_text(root, skill_md)
+        if text is None:
+            continue
+        s_name, s_desc = parse_skill_frontmatter(text)
+        skills.append(
+            SkillDescriptor(
+                host=host,
+                plugin_id=cid,
+                skill_name=s_name or skill_entry.name,
+                description=s_desc,
+                location=f"{plugin_rel}/skills/{skill_entry.name}/SKILL.md",
+                raw_bytes=len(text.encode("utf-8")),
             )
+        )
     return has_load_error, observed, skills
 
 
@@ -159,16 +163,15 @@ def probe_hosts(roots: IsolatedRoots, *, repo_path: Path | None = None) -> HostP
 
         plugins_dir = (roots.codex_home / "plugins") if host == "codex" else (roots.home / plugins_rel)
         markers: list[str] = []
-        if plugins_dir.exists() or plugins_dir.is_symlink():
-            for entry in safe_iter_children(cfg_root, plugins_dir):
-                if not entry.is_dir():
-                    continue
-                is_err, obs, entry_skills = _probe_plugin_dir(cfg_root, host, entry, plugins_rel)
-                if is_err:
-                    markers.append(entry.name)
-                if obs is not None:
-                    observed_versions.append(obs)
-                skills.extend(entry_skills)
+        for entry in safe_iter_children(cfg_root, plugins_dir):
+            if not entry.is_dir():
+                continue
+            is_err, obs, entry_skills = _probe_plugin_dir(cfg_root, host, entry, plugins_rel)
+            if is_err:
+                markers.append(entry.name)
+            if obs is not None:
+                observed_versions.append(obs)
+            skills.extend(entry_skills)
         load_error_markers[host] = tuple(sorted(set(markers)))
 
     delegate_root = roots.xdg_config_home if not roots.isolated else roots.home
@@ -184,9 +187,6 @@ def probe_hosts(roots: IsolatedRoots, *, repo_path: Path | None = None) -> HostP
         repo_root = repo_path.resolve(strict=False)
         for rel_name in ("AGENTS.md", "CLAUDE.md"):
             cand = repo_root / rel_name
-            if not cand.exists() and not cand.is_symlink():
-                continue
-            safe_resolve_under(repo_root, cand, allow_missing=False)
             text = safe_read_text(repo_root, cand)
             if text is not None:
                 rule_files.append(("repo", rel_name, text))

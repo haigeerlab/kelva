@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import stat
@@ -79,10 +80,54 @@ def resolve_roots(
     )
 
 
+def _permission_error(target: Path) -> KelvaError:
+    return KelvaError(
+        "FS_PERMISSION_DENIED",
+        f"Permission denied accessing path: {target.name or '<root>'}",
+        exit_code=EXIT_BLOCK_OR_PROTOCOL,
+    )
+
+
+def _safe_stat(target: Path, *, follow_symlinks: bool) -> os.stat_result | None:
+    """Call stat/lstat, mapping absence to None and PermissionError/ELOOP to KelvaError."""
+    try:
+        return os.stat(target) if follow_symlinks else os.lstat(target)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except PermissionError as exc:
+        raise _permission_error(target) from exc
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise KelvaError(
+                "FS_SYMLINK_ESCAPE",
+                f"Broken or looping symlink encountered: {target.name or '<root>'}",
+                exit_code=EXIT_BLOCK_OR_PROTOCOL,
+                details={"reason": str(exc)},
+            ) from exc
+        raise
+
+
+def safe_path_exists(candidate: Path) -> bool:
+    """Check path existence via os.stat so PermissionError is never swallowed (Python 3.14+)."""
+    return _safe_stat(candidate, follow_symlinks=True) is not None
+
+
+def _exists_or_symlink(candidate: Path) -> bool:
+    """Check entry presence via os.lstat so PermissionError is never swallowed (Python 3.14+)."""
+    return _safe_stat(candidate, follow_symlinks=False) is not None
+
+
+def _is_symlink(candidate: Path) -> bool:
+    st = _safe_stat(candidate, follow_symlinks=False)
+    return st is not None and stat.S_ISLNK(st.st_mode)
+
+
 def safe_resolve_under(root: Path, candidate: Path, *, allow_missing: bool = False) -> Path:
     """Resolve candidate strictly under root, rejecting escaping or broken symlinks."""
     try:
         root_resolved = root.resolve(strict=False)
+    except PermissionError as exc:
+        raise _permission_error(root) from exc
     except (OSError, RuntimeError) as exc:
         raise KelvaError(
             "FS_SYMLINK_ESCAPE",
@@ -90,9 +135,11 @@ def safe_resolve_under(root: Path, candidate: Path, *, allow_missing: bool = Fal
             exit_code=EXIT_BLOCK_OR_PROTOCOL,
         ) from exc
 
-    strict = candidate.is_symlink() if not allow_missing else False
+    strict = _is_symlink(candidate) if not allow_missing else False
     try:
         resolved = candidate.resolve(strict=strict)
+    except PermissionError as exc:
+        raise _permission_error(candidate) from exc
     except (OSError, RuntimeError) as exc:
         raise KelvaError(
             "FS_SYMLINK_ESCAPE",
@@ -112,23 +159,32 @@ def safe_resolve_under(root: Path, candidate: Path, *, allow_missing: bool = Fal
 
 def safe_read_text(root: Path, candidate: Path) -> str | None:
     """Read UTF-8 text preserving original line endings if candidate exists safely under root."""
-    if not candidate.exists() and not candidate.is_symlink():
+    if not _exists_or_symlink(candidate):
         return None
     resolved = safe_resolve_under(root, candidate, allow_missing=False)
-    if not resolved.is_file():
+    st = _safe_stat(resolved, follow_symlinks=True)
+    if st is None or not stat.S_ISREG(st.st_mode):
         return None
-    return resolved.read_bytes().decode("utf-8", errors="replace")
+    try:
+        return resolved.read_bytes().decode("utf-8", errors="replace")
+    except PermissionError as exc:
+        raise _permission_error(candidate) from exc
 
 
 def safe_iter_children(root: Path, base: Path) -> list[Path]:
     """List direct child entries under base after verifying boundary containment."""
-    if not base.exists() and not base.is_symlink():
+    if not _exists_or_symlink(base):
         return []
     resolved_base = safe_resolve_under(root, base, allow_missing=False)
-    if not resolved_base.is_dir():
+    st = _safe_stat(resolved_base, follow_symlinks=True)
+    if st is None or not stat.S_ISDIR(st.st_mode):
         return []
+    try:
+        entries = sorted(resolved_base.iterdir(), key=lambda p: p.name)
+    except PermissionError as exc:
+        raise _permission_error(base) from exc
     children: list[Path] = []
-    for entry in sorted(resolved_base.iterdir(), key=lambda p: p.name):
+    for entry in entries:
         resolved_entry = safe_resolve_under(root, entry, allow_missing=False)
         children.append(resolved_entry)
     return children
@@ -141,12 +197,16 @@ def sha256_bytes(data: bytes) -> str:
 
 def sha256_file(root: Path, candidate: Path) -> str | None:
     """Return SHA-256 digest of a regular file strictly inside root, or None if absent."""
-    if not candidate.exists() and not candidate.is_symlink():
+    if not _exists_or_symlink(candidate):
         return None
     resolved = safe_resolve_under(root, candidate, allow_missing=False)
-    if not resolved.is_file():
+    st = _safe_stat(resolved, follow_symlinks=True)
+    if st is None or not stat.S_ISREG(st.st_mode):
         return None
-    return sha256_bytes(resolved.read_bytes())
+    try:
+        return sha256_bytes(resolved.read_bytes())
+    except PermissionError as exc:
+        raise _permission_error(candidate) from exc
 
 
 def _fsync_dir(dir_path: Path) -> None:
