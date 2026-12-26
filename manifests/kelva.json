@@ -39,8 +39,8 @@
       "dependsOn": [],
       "source": {
         "repo": "haigeerlab/arch-harness",
-        "tag": "v0.4.0",
-        "commit": "3dd13833e71d2786486cc23a82187711b7c4d729"
+        "tag": "v0.4.2",
+        "commit": "755824d22e4c1cef26084fdb9cabad94a68425df"
       },
       "contract": {
         "type": "semver_range",
@@ -69,7 +69,7 @@
       "dependsOn": [],
       "source": {
         "repo": "addyosmani/agent-skills",
-        "tag": "v0.6.21",
+        "tag": "0.6.21",
         "commit": "702dac3bb2282d8c88c003acb15070e21331cd08"
       },
       "contract": {
@@ -162,8 +162,8 @@
       "dependsOn": [],
       "source": {
         "repo": "haigeerlab/spec-guard-plugin",
-        "tag": "v0.10.0",
-        "commit": "0c99c5a6c6b41655c89fc06957a5f9fac243517c"
+        "tag": "v0.111.1",
+        "commit": "deb79b252f08facb18c0ea1cf34bfa433bf70634"
       },
       "contract": {
         "type": "interface_json",
@@ -192,8 +192,8 @@
       "dependsOn": [],
       "source": {
         "repo": "haigeerlab/kb-plugin",
-        "tag": "v0.6.0",
-        "commit": "7e0d1d90c5758bb846721f4338843012f57a05b8"
+        "tag": "v0.1.6",
+        "commit": "7bc8c2d5d33bdc6d7dc65f9982492675255d2b32"
       },
       "contract": {
         "type": "interface_json",
@@ -225,8 +225,8 @@
       "dependsOn": [],
       "source": {
         "repo": "haigeerlab/agent-relay",
-        "tag": "v0.8.0",
-        "commit": "064b48360b9389c375dc09cb564033d1eaf7c5f7"
+        "tag": "v0.13.1",
+        "commit": "2e78ae6665366d002ec476f132c77b241f631c0f"
       },
       "contract": {
         "type": "interface_json",
@@ -258,8 +258,8 @@
       "dependsOn": [],
       "source": {
         "repo": "haigeerlab/role-hub",
-        "tag": "v0.1.0",
-        "commit": "5aa6f629c734d8fb75585bfa72d91a15a7eabdeb"
+        "tag": "v0.1.10",
+        "commit": "9ad1b208988730bd503fd8ccff7643ab44b6147d"
       },
       "contract": {
         "type": "semver_range",
