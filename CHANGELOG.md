@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.2.1 - 2026-12-26
+
+### Fixed
+- （#18）校准默认清单中的 6 个标签和 5 个提交。锁定 arch-harness `v0.4.2`、Spec Guard `v0.111.1`、KB `v0.1.6`、Agent Relay `v0.13.1` 和 Role Hub `v0.1.10`。Agent Skills 仅修正标签为 `0.6.21`，Autopilot 和 Delegate 保持原锁定值。
+- （#14）`kelva upgrade` 预览分开展示已纳管升级和通过 `--adopt` 待纳管的升级。
+
+### Changed
+- （#15）同一命令内复用 CLI 探测结果，减少重复调用。
+- （#16、#17）对齐宿主命令参数约束与容器验证文档，更新治理工作流引用。
+- （#18）新增维护者发版前只读检查 `python3 -B scripts/check_component_pins.py`，核对标签与锁定提交，并提示与最新正式发布的差异。
+
+升级 Kelva 后可用 `kelva upgrade --dry-run` 预览存量变更。arch-harness 和 Role Hub 仍需按提示手工安装。
+
 ## 1.2.0 - 2026-12-26
 
 次版本发布，新增 `kelva setup` 交互勾选向导与 `kelva upgrade` 锁 SHA 批量升级闭环，并修正 4A 探针调用证据判定与测试占位符。

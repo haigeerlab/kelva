@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "kitVersion": "1.2.0",
+  "kitVersion": "1.2.1",
   "profiles": {
     "lite": [
       "arch-harness",
