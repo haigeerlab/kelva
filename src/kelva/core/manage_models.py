@@ -16,7 +16,15 @@ from kelva.core.models import (
 )
 
 InstallDriver = Literal["host_plugin", "python_cli"]
-ManageActionKind = Literal["install", "add", "remove"]
+ManageActionKind = Literal["install", "add", "remove", "setup", "upgrade"]
+UpgradeStatus = Literal[
+    "upgrade",
+    "adopt_upgrade",
+    "up_to_date",
+    "skipped_unmanaged",
+    "skipped_disabled",
+    "manual_migration_required",
+]
 ComponentHostState = Literal[
     "enabled",
     "disabled",
@@ -195,6 +203,104 @@ class ManagePlan:
             "skippedHosts": list(self.skipped_hosts),
             "postInstallNotes": list(self.post_install_notes),
             "txPlan": self.tx_plan.to_dict() if self.tx_plan is not None else None,
+            "proceed": self.proceed,
+            "exitCode": self.exit_code,
+            "message": self.message,
+        }
+        if self.error_code is not None:
+            payload["errorCode"] = self.error_code
+        return payload
+
+
+@dataclass(frozen=True)
+class UpgradeItem:
+    component_id: str
+    host: HostId
+    status: UpgradeStatus
+    current_commit: str | None
+    target_commit: str
+    expected_tag: str | None
+    reason: str
+    manual_command: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "componentId": self.component_id,
+            "host": self.host,
+            "status": self.status,
+            "currentCommit": self.current_commit,
+            "targetCommit": self.target_commit,
+            "expectedTag": self.expected_tag,
+            "reason": self.reason,
+            "manualCommand": self.manual_command,
+        }
+
+
+@dataclass(frozen=True)
+class UpgradePlan:
+    kit_version: str
+    target_hosts: tuple[HostId, ...]
+    adopt: bool
+    items: tuple[UpgradeItem, ...] = ()
+    plugin_ops: tuple[HostPluginOp, ...] = ()
+    manual_cli_steps: tuple[ManualCliStep, ...] = ()
+    skipped_hosts: tuple[str, ...] = ()
+    proceed: bool = True
+    exit_code: int = EXIT_OK
+    error_code: str | None = None
+    message: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "schema": "kelva.upgrade_plan/v1",
+            "kitVersion": self.kit_version,
+            "targetHosts": list(self.target_hosts),
+            "adopt": self.adopt,
+            "items": [item.to_dict() for item in self.items],
+            "pluginOps": [op.to_dict() for op in self.plugin_ops],
+            "manualCliSteps": [step.to_dict() for step in self.manual_cli_steps],
+            "skippedHosts": list(self.skipped_hosts),
+            "proceed": self.proceed,
+            "exitCode": self.exit_code,
+            "message": self.message,
+        }
+        if self.error_code is not None:
+            payload["errorCode"] = self.error_code
+        return payload
+
+
+@dataclass(frozen=True)
+class SetupDiff:
+    kit_version: str
+    target_hosts: tuple[HostId, ...]
+    skipped_hosts: tuple[str, ...]
+    to_add: tuple[str, ...] = ()
+    to_remove: tuple[str, ...] = ()
+    add_ops: tuple[HostPluginOp, ...] = ()
+    remove_ops: tuple[HostPluginOp, ...] = ()
+    manual_cli_steps: tuple[ManualCliStep, ...] = ()
+    post_install_notes: tuple[str, ...] = ()
+    proceed: bool = True
+    exit_code: int = EXIT_OK
+    error_code: str | None = None
+    message: str = ""
+
+    @property
+    def has_changes(self) -> bool:
+        return bool(self.add_ops or self.remove_ops)
+
+    def to_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "schema": "kelva.setup_plan/v1",
+            "kitVersion": self.kit_version,
+            "targetHosts": list(self.target_hosts),
+            "skippedHosts": list(self.skipped_hosts),
+            "toAdd": list(self.to_add),
+            "toRemove": list(self.to_remove),
+            "addOps": [op.to_dict() for op in self.add_ops],
+            "removeOps": [op.to_dict() for op in self.remove_ops],
+            "manualCliSteps": [step.to_dict() for step in self.manual_cli_steps],
+            "postInstallNotes": list(self.post_install_notes),
             "proceed": self.proceed,
             "exitCode": self.exit_code,
             "message": self.message,

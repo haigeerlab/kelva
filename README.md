@@ -26,6 +26,13 @@ PYTHONPATH=src python3 -B -m kelva doctor --home /tmp/kelva-isolated-home --json
 # 查看 8 个生态组件在三宿主/CLI 的中文状态总表（只读，别名 list）
 PYTHONPATH=src python3 -B -m kelva status --home /tmp/kelva-isolated-home --json
 
+# 交互式勾选组件向导（TTY 下支持光标勾选与预设；非 TTY/CI 自动降级为编号输入菜单，--plain 强制纯文本）
+PYTHONPATH=src python3 -B -m kelva setup --home /tmp/kelva-isolated-home --source-root /tmp/repos
+
+# 严格按清单 40 位 Commit SHA 批量升级已纳管插件（默认保守跳过手工存量，--adopt 显式纳管）
+PYTHONPATH=src python3 -B -m kelva upgrade --home /tmp/kelva-isolated-home --dry-run --json
+PYTHONPATH=src python3 -B -m kelva upgrade --home /tmp/kelva-isolated-home --source-root /tmp/repos --yes --json
+
 # 增量安装/卸载所选插件本体并自动调和受管块（可传 --source-root 指向离线 Git 源仓）
 PYTHONPATH=src python3 -B -m kelva add delegate --home /tmp/kelva-isolated-home --source-root /tmp/repos --dry-run --json
 PYTHONPATH=src python3 -B -m kelva add delegate --home /tmp/kelva-isolated-home --source-root /tmp/repos --yes --json

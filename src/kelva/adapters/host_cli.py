@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shlex
@@ -13,6 +12,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kelva.adapters.fs_safe import IsolatedRoots, safe_resolve_under
+from kelva.adapters.host_marketplace import (
+    inspect_existing_marketplace_source,
+    is_strict_kelva_slot_path,
+    replace_kelva_marketplace,
+    verify_existing_marketplace_source,
+)
 from kelva.core.manage_models import OwnershipRecord
 from kelva.core.manager import format_host_plugin_selector
 from kelva.core.models import (
@@ -109,67 +114,6 @@ def _format_cmd_display(argv: list[str]) -> str:
     return " ".join(shlex.quote(part) for part in argv)
 
 
-def _extract_marketplace_source(payload: object, mkt_name: str) -> str | None:
-    """Extract configured root/path for mkt_name from host marketplace list --json output."""
-    items: list[object] = []
-    if isinstance(payload, list):
-        items = payload
-    elif isinstance(payload, dict):
-        for key in ("marketplaces", "sources", "items", "data"):
-            val = payload.get(key)
-            if isinstance(val, list):
-                items = val
-                break
-        else:
-            if mkt_name in payload and isinstance(payload[mkt_name], dict):
-                items = [{"name": mkt_name, **payload[mkt_name]}]
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        name = item.get("name") or item.get("id")
-        if name != mkt_name:
-            continue
-        for path_key in ("path", "root", "sourcePath", "source"):
-            raw = item.get(path_key)
-            if isinstance(raw, str) and raw.strip():
-                return raw.strip()
-            if isinstance(raw, dict):
-                for sub_key in ("path", "root"):
-                    sub_val = raw.get(sub_key)
-                    if isinstance(sub_val, str) and sub_val.strip():
-                        return sub_val.strip()
-    return None
-
-
-def _verify_existing_marketplace_source(
-    exe: str,
-    mkt_name: str,
-    expected_slot: Path,
-    *,
-    isolated_roots: IsolatedRoots | None,
-    timeout_sec: float,
-) -> tuple[bool, str]:
-    """Verify an already-registered marketplace strictly points at expected_slot."""
-    rc, stdout, _, err_tag = _run_subprocess(
-        [exe, "plugin", "marketplace", "list", "--json"],
-        isolated_roots=isolated_roots,
-        timeout_sec=min(timeout_sec, 15.0),
-    )
-    if err_tag is not None or rc != 0 or not stdout:
-        return False, "marketplace_source_unverified"
-    try:
-        payload = json.loads(stdout)
-    except json.JSONDecodeError:
-        return False, "marketplace_source_unverified"
-    raw_src = _extract_marketplace_source(payload, mkt_name)
-    if not raw_src:
-        return False, "marketplace_source_unverified"
-    actual_resolved = Path(raw_src).expanduser().resolve(strict=False)
-    if actual_resolved != expected_slot.resolve(strict=False):
-        return False, "marketplace_source_mismatch"
-    return True, "reused"
-
-
 def _is_already_exists_output(stdout: str, stderr: str) -> bool:
     combined = f"{stdout}\n{stderr}".lower()
     return "already exists" in combined or "already added" in combined or "already configured" in combined
@@ -235,9 +179,11 @@ def run_host_plugin_install(
     source_slot_dir: Path,
     *,
     isolated_roots: IsolatedRoots | None = None,
+    replace_existing: bool = False,
+    expected_marketplace_record: OwnershipRecord | None = None,
     timeout_sec: float = 60.0,
 ) -> HostPluginOpResult:
-    """Install a host_plugin component from an immutable verified source slot."""
+    """Install (or replace during upgrade) a host_plugin from an immutable verified source slot."""
     binary = _HOST_CLI_BIN[host]
     exe = shutil.which(binary)
     selector = format_host_plugin_selector(host, comp)
@@ -264,6 +210,18 @@ def run_host_plugin_install(
             target_dir = slot_path if subdir == "." else safe_resolve_under(slot_path, slot_path / subdir, allow_missing=False)
         except KelvaError as exc:
             return HostPluginOpResult(status="FAIL", detail=exc.code)
+        if replace_existing:
+            un_argv = [exe, "plugin", "uninstall", selector]
+            commands_run.append(_format_cmd_display(un_argv))
+            rc_un, out_un, err_un, tag_un = _run_subprocess(un_argv, isolated_roots=isolated_roots, timeout_sec=timeout_sec)
+            if tag_un is not None or rc_un != 0:
+                detail = tag_un or ((err_un or out_un).splitlines()[0][:120] if (err_un or out_un) else f"exit_{rc_un}")
+                return HostPluginOpResult(
+                    status="FAIL",
+                    detail=f"upgrade_uninstall_failed:{detail}",
+                    commands_run=tuple(commands_run),
+                    manual_command=manual_uninstall,
+                )
         argv = [exe, "plugin", "install", str(target_dir)]
         commands_run.append(_format_cmd_display(argv))
         rc, stdout, stderr, err_tag = _run_subprocess(argv, isolated_roots=isolated_roots, timeout_sec=timeout_sec)
@@ -294,19 +252,66 @@ def run_host_plugin_install(
     if err_tag_mkt is not None:
         return HostPluginOpResult(status="FAIL", detail=err_tag_mkt, commands_run=tuple(commands_run))
     mkt_reused = False
+    mkt_replaced = False
+    mkt_recovery: str | None = f"{binary} plugin marketplace remove -- {shlex.quote(mkt_name)}"
     if rc_mkt != 0:
         if _is_already_exists_output(out_mkt, err_mkt):
-            ok_src, src_detail = _verify_existing_marketplace_source(
-                exe, mkt_name, slot_path, isolated_roots=isolated_roots, timeout_sec=timeout_sec
+            ok_src, src_detail = verify_existing_marketplace_source(
+                exe, mkt_name, slot_path, run_subprocess=_run_subprocess, isolated_roots=isolated_roots, timeout_sec=timeout_sec
             )
-            if not ok_src:
+            if ok_src:
+                mkt_reused = True
+                mkt_recovery = None
+            elif replace_existing and src_detail == "marketplace_source_mismatch":
+                ok_q, raw_old, _ = inspect_existing_marketplace_source(
+                    exe, mkt_name, run_subprocess=_run_subprocess, isolated_roots=isolated_roots, timeout_sec=timeout_sec
+                )
+                old_slot = is_strict_kelva_slot_path(isolated_roots, comp.id, raw_old or "") if ok_q else None
+                rec = expected_marketplace_record
+                rec_slot = (
+                    is_strict_kelva_slot_path(isolated_roots, comp.id, rec.source_slot)
+                    if (rec is not None and rec.source_slot)
+                    else None
+                )
+                ledger_matches = (
+                    rec is not None
+                    and rec.created_by_kelva is True
+                    and rec.status == "PASS"
+                    and rec.detail != "removed"
+                    and rec.component_id == comp.id
+                    and old_slot is not None
+                    and rec_slot is not None
+                    and old_slot == rec_slot
+                    and rec.commit == old_slot.name
+                )
+                if old_slot is None or not ledger_matches:
+                    return HostPluginOpResult(
+                        status="FAIL",
+                        detail="user_marketplace_source_mismatch",
+                        commands_run=tuple(commands_run),
+                        manual_command=f"{binary} plugin marketplace list --json",
+                    )
+                rep_ok, rep_detail, rep_cmds, rep_recovery = replace_kelva_marketplace(
+                    exe, binary, host, mkt_name, selector, old_slot, slot_path,
+                    run_subprocess=_run_subprocess, isolated_roots=isolated_roots, timeout_sec=timeout_sec,
+                )
+                commands_run.extend(rep_cmds)
+                if not rep_ok:
+                    return HostPluginOpResult(
+                        status="FAIL",
+                        detail=rep_detail,
+                        commands_run=tuple(commands_run),
+                        manual_command=rep_recovery,
+                    )
+                mkt_replaced = True
+                mkt_recovery = rep_recovery or f"{binary} plugin marketplace add {shlex.quote(str(old_slot))}"
+            else:
                 return HostPluginOpResult(
                     status="FAIL",
                     detail=src_detail,
                     commands_run=tuple(commands_run),
                     manual_command=f"{binary} plugin marketplace list --json",
                 )
-            mkt_reused = True
         else:
             detail = (err_mkt or out_mkt).splitlines()[0][:120] if (err_mkt or out_mkt) else f"exit_{rc_mkt}"
             return HostPluginOpResult(status="FAIL", detail=f"marketplace_add_failed:{detail}", commands_run=tuple(commands_run))
@@ -316,14 +321,12 @@ def run_host_plugin_install(
             kind="marketplace",
             name=mkt_name,
             component_id=comp.id,
-            created_by_kelva=(not mkt_reused),
+            created_by_kelva=(not mkt_reused or mkt_replaced),
             commit=comp.source.commit,
             source_slot=str(slot_path),
             status="PASS",
-            detail="reused" if mkt_reused else "added",
-            recovery_command=(
-                f"{binary} plugin marketplace remove -- {shlex.quote(mkt_name)}" if not mkt_reused else None
-            ),
+            detail="replaced" if mkt_replaced else ("reused" if mkt_reused else "added"),
+            recovery_command=mkt_recovery,
         )
     )
 
