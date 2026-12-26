@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.2.4 - 2026-12-27
+
+### Changed
+- （#25）更新默认清单中的三个组件版本及锁定提交。Autopilot 升至 `v0.2.4`，KB 升至 `v0.1.7`，Agent Relay 升至 `v0.13.2`。其余五个组件保持不变。仅升级 Kelva 不会重装宿主插件。
+- （#24）将 Kelva 仓库的治理工作流统一锁定到 Autopilot `v0.2.4` 对应的提交。
+
 ## 1.2.3 - 2026-12-26
 
 ### Fixed
