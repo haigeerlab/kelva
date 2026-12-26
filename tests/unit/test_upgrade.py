@@ -35,7 +35,7 @@ def _sample_manifest(commit: str = SHA_NEW):
             {
                 "id": "agent-skills",
                 "kind": "upstream",
-                "source": {"repo": "example/agent-skills", "commit": commit, "tag": "v0.6.21"},
+                "source": {"repo": "example/agent-skills", "commit": commit, "tag": "0.6.21"},
                 "contract": {"type": "semver_range", "minVersion": "0.1.0", "maxExclusive": "2.0.0"},
                 "hosts": ["agy", "claude", "codex"],
                 "dependsOn": [],
@@ -247,5 +247,7 @@ class UpgradeUnitTests(unittest.TestCase):
             cli_versions={}, ids_filter=("agent-skills",),
         )
         self.assertEqual(len(plan.plugin_ops), 0)
+        self.assertEqual(plan.items[0].expected_tag, "0.6.21")
+        self.assertEqual(plan.items[0].status, "up_to_date")
         self.assertIn("幂等零变更", plan.message)
         self.assertIn("跳过宿主", render_upgrade_plan_text(plan))

@@ -26,6 +26,12 @@
 5. 注入超 30 行模板触发 `MF_BLOCK_OVER_BUDGET`；注入绝对路径或伪密钥触发 `MF_PRIVACY_LEAK`。
 6. 受管块解析与 LF/CRLF 归一化：手改块内正文或头属性 `version`/`profile` 触发 `MF_BLOCK_TAMPERED`；重复/未闭合哨兵触发 `MF_BLOCK_MALFORMED`。
 
+**官方清单发版前复核**（维护者联网执行，不接入离线测试或用户安装流程）
+
+1. 在仓库根目录运行 `python3 -B scripts/check_component_pins.py`。逐项解析精确 Git 标签（附注标签取最终提交）并比较锁定 SHA。缺失、不符或无法核实返回非零，修正或恢复联网后重跑。
+2. `REVIEW` 表示锁定标签与 GitHub 最新正式 Release 不同。即使退出码为零，也须核实对应发布记录并在 PR 说明保留或升级的理由。仅有标签时须明确确认，禁止按默认分支或最新版本自动改锁。
+3. 对照锁定提交的插件或包版本及接口契约，确认三宿主安装与升级预览符合预期。发布时核对 wheel 内置清单与仓库清单逐字节一致。
+
 ### 2.2 `preflight-doctor`（M1）
 
 1. **纯净机夹具**（空 `HOME`）：返回 `GREEN_OK`（`exit 0`），缺可选外设仅标 `OPTIONAL`。
