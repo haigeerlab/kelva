@@ -223,6 +223,34 @@ def _snapshot_tree(root: Path) -> dict[str, str]:
 
 
 class PluginManagerIntegrationTests(unittest.TestCase):
+    def test_install_success_text_shows_only_outstanding_steps(self) -> None:
+        for missing in ({"arch-harness", "role-hub"}, {"role-hub"}, set()):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                env = _build_env(home, home / "bin")
+                args = ["install", "--plugins", "arch-harness,role-hub", "--hosts", "codex",
+                        "--source-root", tmp, "--strategy", "A", "--yes"]
+                versions = {key: None if key in missing else "present" for key in ("arch-harness", "role-hub")}
+                with mock.patch.dict(_FAKE_CLI_VERSIONS, versions):
+                    code, out, err = _run_kelva([*args, "--json"], env=env)
+                    self.assertEqual(code, EXIT_OK, err)
+                    receipt = json.loads(out)
+                    self.assertEqual(receipt["schema"], "kelva.tx_manifest/v1")
+                    plugin = receipt["pluginOrchestration"]
+                    code, text, err = _run_kelva(args, env=env)
+                    self.assertEqual(code, EXIT_OK, err)
+                    self.assertIn("事务已提交", text)
+                    for step in plugin["manualCliSteps"]:
+                        self.assertEqual(text.count(step["command"]), int(step["componentId"] in missing))
+                    self.assertIn("codex:cli_missing", text)
+                    for note in plugin["postInstallNotes"]:
+                        self.assertEqual(text.count(note), 1)
+                    code, rules, err = _run_kelva([*args, "--rules-only"], env=env)
+                    self.assertEqual(code, EXIT_OK, err)
+                    self.assertNotIn("pip install", rules)
+                    self.assertNotIn("codex:cli_missing", rules)
+                    self.assertNotIn("后续提醒", rules)
+
     def test_status_add_idempotent_remove_and_reconcile(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

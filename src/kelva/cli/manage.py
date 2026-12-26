@@ -8,6 +8,7 @@ import sys
 from kelva import __version__
 from kelva.adapters.fs_safe import resolve_roots
 from kelva.adapters.host_cli import detect_available_host_clis
+from kelva.adapters.host_probe import probe_status_evidence
 from kelva.adapters.manifest_store import load_manifest
 from kelva.adapters.tx_store import execute_tx_plan
 from kelva.cli.common import (
@@ -39,6 +40,7 @@ from kelva.core.models import (
     HostId,
     KelvaError,
 )
+from kelva.core.redact import redact_text
 from kelva.core.tx_planner import plan_install, plan_reconcile
 
 
@@ -57,17 +59,13 @@ def cmd_status(args: argparse.Namespace) -> int:
         snapshot, _, _, degraded_by_host, cli_versions, contract_ok_by_comp = run_preflight(
             manifest, roots, repo_path=None, profile_label="status", offline=True
         )
-        observed_map: dict[str, str | None] = {}
-        for obs in snapshot.observed_versions:
-            if obs.version and obs.plugin_id not in observed_map:
-                observed_map[obs.plugin_id] = obs.version
         report = build_status_report(
             manifest,
             kelva_version=__version__,
             host_configs=snapshot.host_configs,
             available_hosts=detect_available_host_clis(),
             cli_versions=cli_versions,
-            observed_versions=observed_map,
+            host_evidence=probe_status_evidence(roots, manifest, snapshot),
             degraded_by_host=degraded_by_host,
             contract_ok_by_comp=contract_ok_by_comp,
         )
@@ -336,6 +334,14 @@ def cmd_install(args: argparse.Namespace) -> int:
         emit_json(out)
     else:
         print(result.message if result is not None else plan.message)
+        if manage_plan is not None and result is not None and result.exit_code == EXIT_OK:
+            for step in manage_plan.manual_cli_steps:
+                if step.status == "SKIPPED":
+                    print(f"待手工安装 {step.component_id}：{redact_text(step.command)}")
+            if manage_plan.skipped_hosts:
+                print(f"跳过宿主（缺 CLI）：{', '.join(manage_plan.skipped_hosts)}")
+            for note in manage_plan.post_install_notes:
+                print(f"后续提醒：{redact_text(note)}")
     if result is not None:
         for line in result.manual_recovery_lines:
             print(line, file=sys.stderr)

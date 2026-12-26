@@ -387,9 +387,9 @@ def render_setup_screen(
         elif not checked and cid in state.initial_checked:
             tag = f"{c_red}-将移除{c_reset}" if not is_cli else "手工卸载"
         elif is_cli:
-            tag = "CLI就绪" if (row and row.cli_state == "cli_present") else "CLI未装"
+            tag = "已检测到 CLI" if (row and row.cli_state == "cli_present") else "CLI未装"
         else:
-            tag = "已启用 "
+            tag = "已配置启用" if checked else "未选中"
         prof = "/".join(row.profiles) if (row and row.profiles) else "-"
         summary = (row.summary if row else comp.summary) or "-"
         prefix = f"{idx + 1}." if not use_ansi else ""

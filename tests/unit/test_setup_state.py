@@ -109,6 +109,9 @@ class SetupStateUnitTests(unittest.TestCase):
         manifest = _manifest()
         cfgs = {"agy": _cfg("agy", []), "claude": _cfg("claude", []), "codex": _cfg("codex", [])}
         state = init_setup_state(manifest, cfgs, {"agy": True, "claude": True, "codex": False}, {}, ("agy", "claude"))
+        screen = render_setup_screen(manifest, state, _status(manifest), use_ansi=False)
+        self.assertNotIn("已启用", screen)
+        self.assertIn("未选中", screen)
         # Move to autopilot (index 2) and toggle on -> auto-adds agent-skills
         state = apply_setup_key(manifest, state, "down")
         state = apply_setup_key(manifest, state, "down")

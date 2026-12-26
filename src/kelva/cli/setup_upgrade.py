@@ -123,17 +123,13 @@ def cmd_setup(
                 exit_code=EXIT_BLOCK_OR_PROTOCOL,
             )
 
-        observed_map: dict[str, str | None] = {}
-        for obs in snapshot.observed_versions:
-            if obs.version and obs.plugin_id not in observed_map:
-                observed_map[obs.plugin_id] = obs.version
         status_report = build_status_report(
             manifest,
             kelva_version=__version__,
             host_configs=snapshot.host_configs,
             available_hosts=available,
             cli_versions=cli_versions,
-            observed_versions=observed_map,
+            host_evidence={},  # Setup displays selections and CLI presence only.
             degraded_by_host=degraded_by_host,
             contract_ok_by_comp=contract_ok_by_comp,
         )
