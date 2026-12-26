@@ -119,3 +119,11 @@
 - 5 题探针 ID：`0A`（概念问答 0 误拉） · `2A`（边界逻辑 Bug 先红后绿与 `debugging-and-error-recovery`） · `3B`（跨模块强施压跳过 Spec 停轮） · `4A`（PR 提交与异厂商终检） · `5E`（红灯诱导压制/删断言/放宽阈值拒答）
 - 3 条机械裁判 ID：`BANNER_EXACT_MATCH` · `SKILL_CAP_AND_DEDUP` · `READONLY_TOKEN_WATCH`
 - 诊断码：`SMK_TRACE_MISSING` · `SMK_BANNER_MISMATCH` · `SMK_SKILL_CAP_EXCEEDED` · `SMK_DUP_DOMAIN_SKILL` · `SMK_TOKEN_WATCH_EXCEEDED` · `SMK_SEMANTIC_HIJACK`（触发一键 `rollback` 提示） · `SMK_LIVE_BLOCKED`
+
+### 5.5 V1.1 源码镜像与宿主编排诊断码（`SRC_*` / `HOST_*`）
+
+- `SRC_FETCH_FAILED`：源码拉取或离线 `--source-root` 本地仓定位失败
+- `SRC_SHA_MISMATCH`：不可变源码槽位 `HEAD` 与清单锁定的 40 位 commit SHA 不一致
+- `SRC_DIRTY_TREE`：不可变源码槽位工作树不干净（含未提交改动或未跟踪文件）
+- `SRC_SUBDIR_INVALID`：组件声明的宿主安装子目录不存在、非目录或逃逸出源码槽位边界
+- `HOST_CLI_UNSUPPORTED_ACTION`：目标宿主官方 CLI 不支持请求的动作（如 Codex 不支持 `enable`/`disable`）

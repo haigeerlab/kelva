@@ -1,0 +1,73 @@
+"""Pure Chinese text rendering helpers for V1.1 status and manage plans (zero I/O)."""
+
+from __future__ import annotations
+
+from kelva.core.manage_models import ComponentHostState, ManagePlan, StatusReport
+from kelva.core.models import HOST_IDS, HostId
+
+_HOST_LABELS: dict[HostId, str] = {"agy": "agy", "claude": "claude", "codex": "codex"}
+
+_STATE_BADGE: dict[ComponentHostState, str] = {
+    "enabled": "已启用",
+    "disabled": "已停用",
+    "absent": "未安装",
+    "version_drift": "版本漂移",
+    "cli_present": "已就绪",
+    "cli_missing": "未安装",
+    "unsupported": "不支持",
+}
+
+
+def render_status_text(report: StatusReport) -> str:
+    """Render StatusReport as a concise, human-readable Chinese overview table."""
+    host_bits = [f"{h}={'可用' if report.available_hosts.get(h) else '缺失'}" for h in HOST_IDS]
+    lines: list[str] = [
+        f"Kelva 生态组件总览（v{report.kelva_version}）· 宿主 CLI：{', '.join(host_bits)}",
+        "",
+        "组件 | 分档 | AGY | Claude | Codex | CLI | 用途",
+        "---|---|---|---|---|---|---",
+    ]
+    missing_cli_cmds: list[tuple[str, str]] = []
+    for row in report.components:
+        prof = "/".join(row.profiles) if row.profiles else "-"
+        if row.cli_state is not None:
+            agy_s = claude_s = codex_s = "-"
+            cli_s = _STATE_BADGE[row.cli_state]
+            if row.manual_install_command:
+                missing_cli_cmds.append((row.id, row.manual_install_command))
+        else:
+            agy_s = _STATE_BADGE[row.host_states.get("agy", "absent")]
+            claude_s = _STATE_BADGE[row.host_states.get("claude", "absent")]
+            codex_s = _STATE_BADGE[row.host_states.get("codex", "absent")]
+            cli_s = "-"
+        lines.append(f"{row.id} | {prof} | {agy_s} | {claude_s} | {codex_s} | {cli_s} | {row.summary or '-'}")
+
+    if missing_cli_cmds:
+        lines.append("")
+        lines.append("缺失 Python CLI（需手工执行锁 SHA 命令，Kelva 不自动写入全局 bin）：")
+        for cid, cmd in missing_cli_cmds:
+            lines.append(f"  - {cid}: {cmd}")
+    return "\n".join(lines)
+
+
+def render_manage_plan_text(plan: ManagePlan) -> str:
+    """Render a ManagePlan into clear Chinese preview text."""
+    lines: list[str] = [f"[{plan.action}] exit={plan.exit_code} · {plan.message}"]
+    if plan.skipped_hosts:
+        lines.append(f"跳过宿主（缺 CLI）：{', '.join(plan.skipped_hosts)}")
+    if plan.plugin_ops:
+        lines.append("将执行的官方宿主 CLI 操作：")
+        for op in plan.plugin_ops:
+            lines.append(f"  - [{_HOST_LABELS[op.host]}] {op.component_id} ({op.action}):")
+            for cmd in op.expected_commands:
+                lines.append(f"      $ {cmd}")
+    if plan.manual_cli_steps:
+        lines.append("Python CLI 组件核对（不自动写全局 bin）：")
+        for step in plan.manual_cli_steps:
+            status_cn = "已存在" if step.status == "PASS" else "待手工安装/卸载"
+            lines.append(f"  - {step.component_id} ({status_cn}): {step.command}")
+    if plan.post_install_notes:
+        lines.append("后续提醒：")
+        for note in plan.post_install_notes:
+            lines.append(f"  - {note}")
+    return "\n".join(lines)

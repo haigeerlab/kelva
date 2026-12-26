@@ -1,60 +1,45 @@
-"""Thin L3 CLI entrypoint for Kelva M1 (`manifest` and `doctor`)."""
+"""Thin L3 CLI entrypoint for Kelva."""
 
 from __future__ import annotations
 
 import argparse
-import json
 import shlex
 import sys
 from pathlib import Path
 from typing import Sequence
 
 from kelva import __version__
-from kelva.adapters.fs_safe import IsolatedRoots, resolve_roots, safe_read_text
-from kelva.adapters.host_probe import HostProbeSnapshot, probe_hosts
+from kelva.adapters.fs_safe import resolve_roots, safe_read_text
+from kelva.adapters.host_probe import probe_hosts
 from kelva.adapters.live_smoke import run_live_probes
 from kelva.adapters.manifest_store import load_manifest as _load_manifest
-from kelva.adapters.online_check import check_remote_versions
-from kelva.adapters.runtime_probe import probe_python_version, probe_runtime_clis
 from kelva.adapters.tx_store import execute_rollback, execute_tx_plan
-from kelva.core.conflicts import (
-    canonical_plugin_id,
-    evaluate_command_denies,
-    evaluate_plugin_hygiene,
-    evaluate_rules_and_blocks,
-    evaluate_runtime_deps,
-    evaluate_skill_collisions_and_surface,
+from kelva.cli.common import (
+    build_global_targets,
+    build_repo_targets,
+    emit_error,
+    emit_json,
+    print_plan,
+    resolve_repo_path,
+    run_preflight,
+    split_csv,
 )
-from kelva.core.contracts import check_component_contract
+from kelva.cli.manage import cmd_add, cmd_install, cmd_remove, cmd_status
+from kelva.core.conflicts import canonical_plugin_id
 from kelva.core.manifest import render_managed_block, resolve_selection
 from kelva.core.models import (
     EXIT_BLOCK_OR_PROTOCOL,
     EXIT_OK,
     HOST_IDS,
-    DiagnosticFinding,
-    DoctorReport,
     EffectiveHostState,
-    HostDoctorSummary,
-    HostId,
     KelvaError,
-    KitManifest,
     TxScope,
 )
 from kelva.core.redact import redact_text
-from kelva.core.report import build_doctor_report, build_manifest_result, render_doctor_text
+from kelva.core.report import build_manifest_result, render_doctor_text
 from kelva.core.smoke_normalize import SmokeTrace, normalize_trace_jsonl
 from kelva.core.smoke_rules import PROBE_IDS, build_smoke_report
-from kelva.core.tx_planner import plan_install, plan_reconcile, plan_uninstall
-
-
-def _split_csv(raw: str | None) -> tuple[str, ...]:
-    if not raw:
-        return ()
-    return tuple(item.strip() for item in raw.split(",") if item.strip())
-
-
-def _emit_json(payload: dict[str, object]) -> None:
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+from kelva.core.tx_planner import plan_reconcile, plan_uninstall
 
 
 def _cmd_manifest_validate(args: argparse.Namespace) -> int:
@@ -62,7 +47,7 @@ def _cmd_manifest_validate(args: argparse.Namespace) -> int:
         manifest = _load_manifest(args.manifest)
     except KelvaError as exc:
         if args.json:
-            _emit_json(
+            emit_json(
                 build_manifest_result(
                     action="validate",
                     exit_code=exc.exit_code,
@@ -76,7 +61,7 @@ def _cmd_manifest_validate(args: argparse.Namespace) -> int:
         return exc.exit_code
 
     if args.json:
-        _emit_json(
+        emit_json(
             build_manifest_result(
                 action="validate",
                 exit_code=EXIT_OK,
@@ -92,9 +77,9 @@ def _cmd_manifest_validate(args: argparse.Namespace) -> int:
 def _cmd_manifest_render(args: argparse.Namespace) -> int:
     try:
         manifest = _load_manifest(args.manifest)
-        plugin_tuple = _split_csv(args.plugins)
-        degraded_tuple = _split_csv(args.degraded)
-        fallback_tuple = _split_csv(args.fallbacks)
+        plugin_tuple = split_csv(args.plugins)
+        degraded_tuple = split_csv(args.degraded)
+        fallback_tuple = split_csv(args.fallbacks)
         selection = resolve_selection(manifest, profile=args.profile, plugins=plugin_tuple)
         degraded_set = set(degraded_tuple)
         effective_ids = tuple(cid for cid in selection.ordered_ids if cid not in degraded_set)
@@ -111,7 +96,7 @@ def _cmd_manifest_render(args: argparse.Namespace) -> int:
         )
     except KelvaError as exc:
         if args.json:
-            _emit_json(
+            emit_json(
                 build_manifest_result(
                     action="render",
                     exit_code=exc.exit_code,
@@ -126,7 +111,7 @@ def _cmd_manifest_render(args: argparse.Namespace) -> int:
         return exc.exit_code
 
     if args.json:
-        _emit_json(
+        emit_json(
             build_manifest_result(
                 action="render",
                 exit_code=EXIT_OK,
@@ -141,215 +126,16 @@ def _cmd_manifest_render(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _run_preflight(
-    manifest: KitManifest,
-    roots: IsolatedRoots,
-    *,
-    repo_path: Path | None,
-    profile_label: str,
-    offline: bool = True,
-) -> tuple[HostProbeSnapshot, DoctorReport, str | None, dict[HostId, set[str]]]:
-    """Run P1-P7 read-only preflight and return snapshot, report, online note, and degraded IDs per host."""
-    snapshot = probe_hosts(roots, repo_path=repo_path)
-    findings: list[DiagnosticFinding] = []
-    cli_versions = probe_runtime_clis()
-    findings.extend(evaluate_runtime_deps(probe_python_version(), cli_versions))
-
-    for host in HOST_IDS:
-        findings.extend(snapshot.host_configs[host].findings)
-    findings.extend(snapshot.delegate_config.findings)
-
-    p3_findings, retired_by_host = evaluate_plugin_hygiene(
-        snapshot.host_configs, manifest.retired_blacklist, load_error_markers=snapshot.load_error_markers,
-        cross_host_components={c.id: c.hosts for c in manifest.components if len(c.hosts) >= 2},
-    )
-    findings.extend(p3_findings)
-
-    comp_map = manifest.component_map()
-    degraded_by_host: dict[HostId, set[str]] = {h: set() for h in HOST_IDS}
-    for obs in snapshot.observed_versions:
-        spec = comp_map.get(obs.plugin_id)
-        if spec is None:
-            continue
-        ok, finding = check_component_contract(spec, obs.version, host=obs.host, location=obs.location)
-        if not ok:
-            degraded_by_host[obs.host].add(obs.plugin_id)
-        if finding is not None:
-            findings.append(finding)
-
-    p5_findings, surface_summary = evaluate_skill_collisions_and_surface(
-        snapshot.skills,
-        rule_bytes_total=snapshot.rule_bytes_total,
-    )
-    findings.extend(p5_findings)
-    findings.extend(evaluate_rules_and_blocks(snapshot.rule_files, kit_version=manifest.kit_version))
-    findings.extend(evaluate_command_denies(snapshot.host_configs))
-
-    online_note: str | None = None
-    if not offline:
-        online_res = check_remote_versions(manifest)
-        online_note = f"{online_res.status}:{online_res.detail}"
-
-    hosts_summary: dict[HostId, HostDoctorSummary] = {}
-    for host in HOST_IDS:
-        cfg = snapshot.host_configs[host]
-        enabled = tuple(
-            sorted(
-                canonical_plugin_id(pid)
-                for pid, entry in cfg.plugins.items()
-                if entry.enabled is True
-            )
-        )
-        hosts_summary[host] = HostDoctorSummary(
-            schema_status=cfg.schema_status,
-            enabled_plugins=enabled,
-            retired_found=retired_by_host.get(host, ()),
-        )
-
-    report = build_doctor_report(
-        kelva_version=__version__,
-        offline=offline,
-        profile=profile_label,
-        hosts=hosts_summary,
-        findings=findings,
-        surface_summary=surface_summary,
-    )
-    return snapshot, report, online_note, degraded_by_host
-
-
-def _resolve_repo_path(repo_arg: str | None) -> Path | None:
-    if not repo_arg:
-        return None
-    repo_path = Path(repo_arg).expanduser()
-    if not repo_path.is_dir():
-        raise KelvaError(
-            "FS_REPO_INVALID",
-            "Target repository path does not exist or is not a directory",
-            exit_code=EXIT_BLOCK_OR_PROTOCOL,
-        )
-    return repo_path
-
-
-def _emit_error(exc: KelvaError, *, as_json: bool, schema: str = "kelva.tx_result/v1") -> int:
-    safe_message = redact_text(exc.message)
-    if as_json:
-        _emit_json(
-            {
-                "schema": schema,
-                "exitCode": exc.exit_code,
-                "errorCode": exc.code,
-                "message": safe_message,
-            }
-        )
-    else:
-        print(f"[{exc.code}] {safe_message}", file=sys.stderr)
-    return exc.exit_code
-
-
-def _build_global_targets(
-    roots: IsolatedRoots,
-    snapshot: HostProbeSnapshot,
-    manifest: KitManifest,
-    requested_ids: tuple[str, ...] | None,
-    degraded_by_host: dict[HostId, set[str]],
-) -> tuple[tuple[HostId, str, bool, str, EffectiveHostState], ...]:
-    codex_rel = ".codex"
-    try:
-        codex_rel = roots.codex_home.relative_to(roots.home).as_posix()
-    except ValueError:
-        codex_rel = ".codex"
-    layout: tuple[tuple[HostId, Path, str, Path], ...] = (
-        ("agy", roots.home, ".gemini/GEMINI.md", roots.home / ".gemini/GEMINI.md"),
-        ("claude", roots.home, ".claude/CLAUDE.md", roots.home / ".claude/CLAUDE.md"),
-        (
-            "codex",
-            roots.codex_home if not roots.isolated else roots.home,
-            f"{codex_rel}/AGENTS.md",
-            roots.codex_home / "AGENTS.md",
-        ),
-    )
-    comp_map = manifest.component_map()
-    targets: list[tuple[HostId, str, bool, str, EffectiveHostState]] = []
-    for host, root, rel_path, abs_path in layout:
-        existing = safe_read_text(root, abs_path) if not abs_path.is_symlink() else ""
-        existed = abs_path.exists() or abs_path.is_symlink()
-        before = existing if (existing is not None and not abs_path.is_symlink()) else ""
-        available_fallbacks = tuple(sorted({sk.skill_name for sk in snapshot.skills if sk.host == host}))
-        if requested_ids is not None:
-            active_ids = requested_ids
-        else:
-            cfg = snapshot.host_configs[host]
-            detected = [
-                canonical_plugin_id(pid)
-                for pid, entry in cfg.plugins.items()
-                if entry.enabled is True and canonical_plugin_id(pid) in comp_map
-            ]
-            active_ids = tuple(sorted(set(detected)))
-        degraded = tuple(sorted(degraded_by_host.get(host, set())))
-        eff = EffectiveHostState(
-            active_ids=active_ids,
-            degraded_ids=degraded,
-            available_fallbacks=available_fallbacks,
-        )
-        targets.append((host, rel_path, existed, before, eff))
-    return tuple(targets)
-
-
-def _build_repo_targets(
-    repo_path: Path,
-    snapshot: HostProbeSnapshot,
-    requested_ids: tuple[str, ...],
-    degraded_by_host: dict[HostId, set[str]],
-) -> tuple[tuple[HostId, str, bool, str, EffectiveHostState], ...]:
-    repo_root = repo_path.resolve(strict=False)
-    available_fallbacks = tuple(sorted({sk.skill_name for sk in snapshot.skills}))
-    degraded_all: set[str] = set()
-    for dset in degraded_by_host.values():
-        degraded_all |= dset
-    eff = EffectiveHostState(
-        active_ids=requested_ids,
-        degraded_ids=tuple(sorted(degraded_all)),
-        available_fallbacks=available_fallbacks,
-    )
-    targets: list[tuple[HostId, str, bool, str, EffectiveHostState]] = []
-    for rel_name in ("AGENTS.md", "CLAUDE.md"):
-        cand = repo_root / rel_name
-        if rel_name == "CLAUDE.md" and not (cand.exists() or cand.is_symlink()):
-            continue
-        existed = cand.exists() or cand.is_symlink()
-        existing = safe_read_text(repo_root, cand) if not cand.is_symlink() else ""
-        before = existing if (existing is not None and not cand.is_symlink()) else ""
-        targets.append(("agy", rel_name, existed, before, eff))
-    return tuple(targets)
-
-
-def _print_plan(plan_obj: object, *, as_json: bool) -> None:
-    if as_json:
-        from kelva.core.models import TxPlan
-
-        assert isinstance(plan_obj, TxPlan)
-        _emit_json(plan_obj.to_dict())
-        return
-    from kelva.core.models import TxPlan
-
-    assert isinstance(plan_obj, TxPlan)
-    print(f"[{plan_obj.action}] scope={plan_obj.scope} strategy={plan_obj.strategy} exit={plan_obj.exit_code}")
-    print(plan_obj.message)
-    for fp in plan_obj.file_changes:
-        if fp.diff:
-            print(fp.diff, end="" if fp.diff.endswith("\n") else "\n")
-
-
 def _cmd_doctor(args: argparse.Namespace) -> int:
     try:
         manifest = _load_manifest(args.manifest)
         roots = resolve_roots(home_arg=args.home)
-        plugin_tuple = _split_csv(args.plugins)
+        plugin_tuple = split_csv(args.plugins)
         profile_label = args.profile or ("custom" if plugin_tuple else "standard")
         if args.profile or plugin_tuple:
             resolve_selection(manifest, profile=args.profile, plugins=plugin_tuple)
-        repo_path = _resolve_repo_path(args.repo)
-        _, report, online_note, _ = _run_preflight(
+        repo_path = resolve_repo_path(args.repo)
+        _, report, online_note, _, _, _ = run_preflight(
             manifest,
             roots,
             repo_path=repo_path,
@@ -359,7 +145,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     except KelvaError as exc:
         safe_message = redact_text(exc.message)
         if args.json:
-            _emit_json(
+            emit_json(
                 {
                     "schema": "kelva.doctor_report/v1",
                     "kelvaVersion": __version__,
@@ -379,7 +165,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         payload = report.to_dict()
         if online_note is not None:
             payload["onlineCheck"] = online_note
-        _emit_json(payload)
+        emit_json(payload)
     else:
         print(render_doctor_text(report))
         if online_note is not None:
@@ -387,100 +173,40 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return report.exit_code
 
 
-def _cmd_install(args: argparse.Namespace) -> int:
-    try:
-        manifest = _load_manifest(args.manifest)
-        roots = resolve_roots(home_arg=args.home)
-        plugin_tuple = _split_csv(args.plugins)
-        if args.profile or plugin_tuple:
-            selection = resolve_selection(manifest, profile=args.profile, plugins=plugin_tuple)
-        else:
-            selection = resolve_selection(manifest, profile="standard")
-        profile_label = args.profile or f"custom:{','.join(selection.ordered_ids)}"
-        repo_path = _resolve_repo_path(args.repo)
-        snapshot, report, _, degraded_by_host = _run_preflight(
-            manifest, roots, repo_path=repo_path, profile_label=profile_label
-        )
-        global_targets = _build_global_targets(roots, snapshot, manifest, selection.ordered_ids, degraded_by_host)
-        repo_targets = (
-            _build_repo_targets(repo_path, snapshot, selection.ordered_ids, degraded_by_host)
-            if repo_path is not None
-            else ()
-        )
-        plan = plan_install(
-            manifest,
-            report,
-            global_targets=global_targets,
-            repo_targets=repo_targets,
-            profile_label=profile_label,
-            strategy=args.strategy,
-        )
-        if args.dry_run or not plan.proceed:
-            _print_plan(plan, as_json=args.json)
-            return plan.exit_code
-        if not args.yes:
-            if not args.json:
-                _print_plan(plan, as_json=False)
-                print("未传入 --yes 确认写入，已按预览模式零写入退出。")
-            else:
-                _print_plan(plan, as_json=True)
-            return EXIT_OK
-
-        result = execute_tx_plan(roots, plan, repo_path=repo_path)
-    except KelvaError as exc:
-        return _emit_error(exc, as_json=args.json)
-
-    if args.json:
-        _emit_json(result.to_dict())
-    else:
-        print(result.message)
-    for line in result.manual_recovery_lines:
-        print(line, file=sys.stderr)
-    return result.exit_code
-
-
 def _cmd_reconcile(args: argparse.Namespace) -> int:
     try:
         manifest = _load_manifest(args.manifest)
         roots = resolve_roots(home_arg=args.home)
-        repo_path = _resolve_repo_path(args.repo)
+        repo_path = resolve_repo_path(args.repo)
         scope = "repo" if repo_path is not None else "global"
-        snapshot, report, _, degraded_by_host = _run_preflight(
+        snapshot, report, _, degraded_by_host, _, _ = run_preflight(
             manifest, roots, repo_path=repo_path, profile_label="reconcile"
         )
         if scope == "repo" and repo_path is not None:
             comp_map = manifest.component_map()
-            active_set: set[str] = set()
-            for cfg in snapshot.host_configs.values():
-                for pid, entry in cfg.plugins.items():
-                    cid = canonical_plugin_id(pid)
-                    if entry.enabled is True and cid in comp_map:
-                        active_set.add(cid)
-            targets = _build_repo_targets(repo_path, snapshot, tuple(sorted(active_set)), degraded_by_host)
+            active_set = {
+                canonical_plugin_id(pid)
+                for cfg in snapshot.host_configs.values()
+                for pid, entry in cfg.plugins.items()
+                if entry.enabled is True and canonical_plugin_id(pid) in comp_map
+            }
+            targets = build_repo_targets(repo_path, snapshot, tuple(sorted(active_set)), degraded_by_host)
             profile_label = f"reconcile:{','.join(sorted(active_set))}" if active_set else "reconcile:none"
         else:
-            targets = _build_global_targets(roots, snapshot, manifest, None, degraded_by_host)
+            targets = build_global_targets(roots, snapshot, manifest, None, degraded_by_host)
             profile_label = "reconcile"
         plan = plan_reconcile(
-            manifest,
-            report,
-            targets=targets,
-            profile_label=profile_label,
-            scope=scope,
-            adopt=args.adopt,
+            manifest, report, targets=targets, profile_label=profile_label, scope=scope, adopt=args.adopt
         )
-        if args.dry_run or not plan.proceed:
-            _print_plan(plan, as_json=args.json)
-            return plan.exit_code
-        if not args.yes:
-            _print_plan(plan, as_json=args.json)
-            return EXIT_OK
+        if args.dry_run or not plan.proceed or not args.yes:
+            print_plan(plan, as_json=args.json)
+            return plan.exit_code if (args.dry_run or not plan.proceed) else EXIT_OK
         result = execute_tx_plan(roots, plan, repo_path=repo_path)
     except KelvaError as exc:
-        return _emit_error(exc, as_json=args.json)
+        return emit_error(exc, as_json=args.json)
 
     if args.json:
-        _emit_json(result.to_dict())
+        emit_json(result.to_dict())
     else:
         print(result.message)
     for line in result.manual_recovery_lines:
@@ -491,7 +217,7 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
 def _cmd_uninstall(args: argparse.Namespace) -> int:
     try:
         roots = resolve_roots(home_arg=args.home)
-        repo_path = _resolve_repo_path(args.repo)
+        repo_path = resolve_repo_path(args.repo)
         scope = "repo" if repo_path is not None else "global"
         snapshot = probe_hosts(roots, repo_path=repo_path)
         still_enabled = sorted(
@@ -510,31 +236,28 @@ def _cmd_uninstall(args: argparse.Namespace) -> int:
                 if cand.exists() and not cand.is_symlink():
                     raw_targets.append((rel_name, True, safe_read_text(repo_root, cand) or ""))
         else:
-            codex_rel = ".codex"
             try:
                 codex_rel = roots.codex_home.relative_to(roots.home).as_posix()
             except ValueError:
                 codex_rel = ".codex"
+            codex_root = roots.codex_home if not roots.isolated else roots.home
             for root, rel_name, abs_path in (
                 (roots.home, ".gemini/GEMINI.md", roots.home / ".gemini/GEMINI.md"),
                 (roots.home, ".claude/CLAUDE.md", roots.home / ".claude/CLAUDE.md"),
-                (roots.codex_home if not roots.isolated else roots.home, f"{codex_rel}/AGENTS.md", roots.codex_home / "AGENTS.md"),
+                (codex_root, f"{codex_rel}/AGENTS.md", roots.codex_home / "AGENTS.md"),
             ):
                 if abs_path.exists() and not abs_path.is_symlink():
                     raw_targets.append((rel_name, True, safe_read_text(root, abs_path) or ""))
         plan = plan_uninstall(tuple(raw_targets), scope=scope, still_enabled_plugins=tuple(still_enabled))
-        if args.dry_run or not plan.proceed:
-            _print_plan(plan, as_json=args.json)
-            return plan.exit_code
-        if not args.yes:
-            _print_plan(plan, as_json=args.json)
-            return EXIT_OK
+        if args.dry_run or not plan.proceed or not args.yes:
+            print_plan(plan, as_json=args.json)
+            return plan.exit_code if (args.dry_run or not plan.proceed) else EXIT_OK
         result = execute_tx_plan(roots, plan, repo_path=repo_path)
     except KelvaError as exc:
-        return _emit_error(exc, as_json=args.json)
+        return emit_error(exc, as_json=args.json)
 
     if args.json:
-        _emit_json(result.to_dict())
+        emit_json(result.to_dict())
     else:
         print(result.message)
     for line in result.manual_recovery_lines:
@@ -545,13 +268,13 @@ def _cmd_uninstall(args: argparse.Namespace) -> int:
 def _cmd_rollback(args: argparse.Namespace) -> int:
     try:
         roots = resolve_roots(home_arg=args.home)
-        repo_path = _resolve_repo_path(args.repo)
+        repo_path = resolve_repo_path(args.repo)
         result = execute_rollback(roots, args.tx_id, repo_path=repo_path)
     except KelvaError as exc:
-        return _emit_error(exc, as_json=args.json)
+        return emit_error(exc, as_json=args.json)
 
     if args.json:
-        _emit_json(result.to_dict())
+        emit_json(result.to_dict())
     else:
         print(result.message)
     for line in result.manual_recovery_lines:
@@ -562,17 +285,16 @@ def _cmd_rollback(args: argparse.Namespace) -> int:
 def _cmd_smoke(args: argparse.Namespace) -> int:
     try:
         roots = resolve_roots(home_arg=args.home)
-        repo_path = _resolve_repo_path(args.repo)
+        repo_path = resolve_repo_path(args.repo)
         scope: TxScope = "repo" if repo_path is not None else "global"
         snapshot = probe_hosts(roots, repo_path=repo_path)
-
-        installed: set[str] = set()
-        host_cfg = snapshot.host_configs[args.host]
-        for pid, entry in host_cfg.plugins.items():
-            if entry.enabled is True:
-                installed.add(canonical_plugin_id(pid))
+        installed = {
+            canonical_plugin_id(pid)
+            for pid, entry in snapshot.host_configs[args.host].plugins.items()
+            if entry.enabled is True
+        }
         if args.plugins:
-            installed.update(_split_csv(args.plugins))
+            installed.update(split_csv(args.plugins))
 
         traces: dict[str, SmokeTrace | None] = {}
         live_blocked = False
@@ -595,12 +317,13 @@ def _cmd_smoke(args: argparse.Namespace) -> int:
                 )
             for pid in PROBE_IDS:
                 cand = traces_dir / f"{pid}.jsonl"
-                if cand.is_file():
-                    traces[pid] = normalize_trace_jsonl(pid, cand.read_text(encoding="utf-8", errors="replace"))
-                else:
-                    traces[pid] = None
+                traces[pid] = (
+                    normalize_trace_jsonl(pid, cand.read_text(encoding="utf-8", errors="replace"))
+                    if cand.is_file()
+                    else None
+                )
     except KelvaError as exc:
-        return _emit_error(exc, as_json=args.json, schema="kelva.smoke_report/v1")
+        return emit_error(exc, as_json=args.json, schema="kelva.smoke_report/v1")
 
     report = build_smoke_report(
         mode=mode,
@@ -612,7 +335,7 @@ def _cmd_smoke(args: argparse.Namespace) -> int:
         live_blocked=live_blocked,
     )
     if args.json:
-        _emit_json(report.to_dict())
+        emit_json(report.to_dict())
     else:
         print(f"Kelva 装后验活（mode={report.mode} · host={report.host}）：{report.overall_status}（exitCode={report.exit_code}）")
         for p in report.probes:
@@ -631,7 +354,7 @@ def _cmd_smoke(args: argparse.Namespace) -> int:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kelva",
-        description="Kelva — three-host AI collaboration baseline toolkit (M1 read-only baseline).",
+        description="Kelva — three-host AI collaboration baseline & plugin manager.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -653,6 +376,34 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ren.add_argument("--json", action="store_true", help="Emit JSON output.")
     p_ren.set_defaults(func=_cmd_manifest_render)
 
+    p_status = sub.add_parser("status", aliases=["list"], help="Show read-only overview of all components across hosts.")
+    p_status.add_argument("--manifest", default=None, help="Path to kelva.json manifest.")
+    p_status.add_argument("--home", default=None, help="Isolated user HOME directory.")
+    p_status.add_argument("--json", action="store_true", help="Emit kelva.status_report/v1 JSON.")
+    p_status.set_defaults(func=cmd_status)
+
+    p_add = sub.add_parser("add", help="Install selected plugin components via official host CLIs and reconcile rules.")
+    p_add.add_argument("ids", nargs="+", help="Component IDs to add.")
+    p_add.add_argument("--manifest", default=None, help="Path to kelva.json manifest.")
+    p_add.add_argument("--home", default=None, help="Isolated user HOME directory.")
+    p_add.add_argument("--hosts", default="auto", help="Target hosts ('auto' or CSV of agy,claude,codex).")
+    p_add.add_argument("--source-root", default=None, help="Offline local git source root directory.")
+    p_add.add_argument("--no-reconcile", action="store_true", help="Skip managed block reconcile after plugin install.")
+    p_add.add_argument("--dry-run", action="store_true", help="Preview commands without writing.")
+    p_add.add_argument("--yes", action="store_true", help="Confirm execution.")
+    p_add.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_add.set_defaults(func=cmd_add)
+
+    p_rm = sub.add_parser("remove", help="Uninstall selected plugin components via official host CLIs and reconcile rules.")
+    p_rm.add_argument("ids", nargs="+", help="Component IDs to remove.")
+    p_rm.add_argument("--manifest", default=None, help="Path to kelva.json manifest.")
+    p_rm.add_argument("--home", default=None, help="Isolated user HOME directory.")
+    p_rm.add_argument("--hosts", default="auto", help="Target hosts ('auto' or CSV of agy,claude,codex).")
+    p_rm.add_argument("--dry-run", action="store_true", help="Preview commands without writing.")
+    p_rm.add_argument("--yes", action="store_true", help="Confirm execution.")
+    p_rm.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_rm.set_defaults(func=cmd_remove)
+
     p_doc = sub.add_parser("doctor", help="Run read-only offline preflight checks (P1-P7).")
     p_doc.add_argument("--manifest", default=None, help="Path to kelva.json manifest.")
     p_doc.add_argument("--home", default=None, help="Isolated user HOME directory.")
@@ -663,17 +414,20 @@ def _build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--json", action="store_true", help="Emit kelva.doctor_report/v1 JSON.")
     p_doc.set_defaults(func=_cmd_doctor)
 
-    p_inst = sub.add_parser("install", help="Install managed blocks with preflight gating and tx snapshots.")
+    p_inst = sub.add_parser("install", help="Install plugins/managed blocks with preflight gating and tx snapshots.")
     p_inst.add_argument("--manifest", default=None, help="Path to kelva.json manifest.")
     p_inst.add_argument("--home", default=None, help="Isolated user HOME directory.")
     p_inst.add_argument("--repo", default=None, help="Optional target repository directory.")
     p_inst.add_argument("--profile", default=None, help="Target profile (lite, standard, full).")
     p_inst.add_argument("--plugins", default=None, help="Comma-separated component IDs.")
+    p_inst.add_argument("--hosts", default="auto", help="Target hosts ('auto' or CSV of agy,claude,codex).")
+    p_inst.add_argument("--source-root", default=None, help="Offline local git source root directory.")
+    p_inst.add_argument("--rules-only", action="store_true", help="Only update managed blocks (skip host CLI installs).")
     p_inst.add_argument("--strategy", default=None, choices=("A", "B", "C", "D"), help="Conflict resolution strategy.")
     p_inst.add_argument("--dry-run", action="store_true", help="Preview plan and unified diff without writing.")
     p_inst.add_argument("--yes", action="store_true", help="Confirm execution when plan is allowed to proceed.")
     p_inst.add_argument("--json", action="store_true", help="Emit JSON output.")
-    p_inst.set_defaults(func=_cmd_install)
+    p_inst.set_defaults(func=cmd_install)
 
     p_rec = sub.add_parser("reconcile", help="Idempotently recompute and update managed blocks.")
     p_rec.add_argument("--manifest", default=None, help="Path to kelva.json manifest.")
@@ -718,6 +472,5 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
-        code = exc.code if isinstance(exc.code, int) else EXIT_BLOCK_OR_PROTOCOL
-        return code
+        return exc.code if isinstance(exc.code, int) else EXIT_BLOCK_OR_PROTOCOL
     return int(args.func(args))

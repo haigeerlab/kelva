@@ -7,8 +7,9 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 
-DEFAULT_PROBE_CLIS: tuple[str, ...] = ("git", "gh", "ruff", "node", "arch-harness", "claude", "codex")
+DEFAULT_PROBE_CLIS: tuple[str, ...] = ("git", "gh", "ruff", "node", "arch-harness", "role-hub", "claude", "codex")
 
 
 def probe_python_version() -> tuple[int, int, int]:
@@ -24,15 +25,24 @@ def probe_cli_version(cli_name: str, *, timeout_sec: float = 5.0) -> str | None:
         return None
     proc: subprocess.Popen[str] | None = None
     try:
-        proc = subprocess.Popen(
-            [exe, "--version"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            shell=False,
-            start_new_session=True,
-        )
-        stdout, stderr = proc.communicate(timeout=timeout_sec)
+        # Isolate CLI version probes so tools like `gh --version` never write state files into HOME.
+        with tempfile.TemporaryDirectory() as probe_tmp:
+            env = dict(os.environ)
+            env["HOME"] = probe_tmp
+            env["XDG_STATE_HOME"] = probe_tmp
+            env["XDG_CONFIG_HOME"] = probe_tmp
+            env["GH_CONFIG_DIR"] = probe_tmp
+            env["GH_NO_UPDATE_NOTIFIER"] = "1"
+            proc = subprocess.Popen(
+                [exe, "--version"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                shell=False,
+                env=env,
+                start_new_session=True,
+            )
+            stdout, stderr = proc.communicate(timeout=timeout_sec)
     except subprocess.TimeoutExpired:
         if proc is not None:
             try:

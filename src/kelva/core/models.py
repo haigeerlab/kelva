@@ -29,7 +29,8 @@ TxState = Literal[
 Strategy = Literal["A", "B", "C", "D", "reconcile", "uninstall"]
 TxScope = Literal["global", "repo"]
 PluginPresence = Literal["absent", "disabled", "enabled"]
-PluginActionKind = Literal["enable", "disable"]
+PluginActionKind = Literal["enable", "disable", "install", "uninstall"]
+InstallDriver = Literal["host_plugin", "python_cli"]
 
 HOST_IDS: tuple[HostId, ...] = ("agy", "claude", "codex")
 PROFILE_IDS: tuple[ProfileId, ...] = ("lite", "standard", "full")
@@ -85,6 +86,26 @@ class ComponentContract:
 
 
 @dataclass(frozen=True)
+class ComponentInstallSpec:
+    driver: InstallDriver
+    marketplace_name: str | None = None
+    plugin_name: str | None = None
+    agy_subdir: str | None = None
+    claude_subdir: str | None = None
+    codex_subdir: str | None = None
+    package_name: str | None = None
+    entry_bin: str | None = None
+    post_install_notes: tuple[str, ...] = ()
+
+    def subdir_for_host(self, host: HostId) -> str:
+        if host == "agy":
+            return self.agy_subdir or "."
+        if host == "claude":
+            return self.claude_subdir or "."
+        return self.codex_subdir or "."
+
+
+@dataclass(frozen=True)
 class ComponentSpec:
     id: str
     kind: ComponentKind
@@ -96,6 +117,9 @@ class ComponentSpec:
     fallback_skills: tuple[str, ...]
     fallback_agents: tuple[str, ...]
     optional: bool = False
+    summary: str = ""
+    recommended_for: str = ""
+    install: ComponentInstallSpec | None = None
 
 
 @dataclass(frozen=True)
