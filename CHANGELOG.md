@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.2.5 - 2026-12-27
+
+### Changed
+- （#27）默认清单将 Role Hub 锁定至 `v0.1.12` 及对应提交，其余七个组件保持不变。仅升级 Kelva 不会重装宿主插件。
+
 ## 1.2.4 - 2026-12-27
 
 ### Changed
