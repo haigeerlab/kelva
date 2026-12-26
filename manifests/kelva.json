@@ -258,8 +258,8 @@
       "dependsOn": [],
       "source": {
         "repo": "haigeerlab/role-hub",
-        "tag": "v0.1.11",
-        "commit": "63fddb31b0c9467b3b888c3b46a85e29b65765a8"
+        "tag": "v0.1.12",
+        "commit": "9bdbbcb51a59f6623271b3de621d83fb8d2cfb29"
       },
       "contract": {
         "type": "semver_range",
