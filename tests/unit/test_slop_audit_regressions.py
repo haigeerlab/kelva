@@ -101,6 +101,16 @@ def _init_temp_git_repo(repo_dir: Path) -> None:
 
 
 class SlopAuditRegressionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        clean_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("KELVA_HOME_OVERRIDE", "KELVA_STATE_DIR", "XDG_CONFIG_HOME", "CODEX_HOME")
+        }
+        patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_01_cmd_install_repo_strategy_b_vs_global_strategy_a(self) -> None:
         manifest = _sample_manifest()
         with tempfile.TemporaryDirectory() as tmp:
