@@ -15,6 +15,7 @@ from kelva.adapters.fs_safe import (
     refuse_if_symlink_target,
     safe_resolve_under,
 )
+from kelva.core.models import EXIT_BLOCK_OR_PROTOCOL, KelvaError
 
 _KELVA_EXCLUDE_BYTES = b".kelva/"
 _GIT_REPO_OVERRIDE_KEYS: tuple[str, ...] = (
@@ -44,7 +45,7 @@ def _run_repo_git(
     git_args: list[str],
     *,
     timeout_sec: float = 10.0,
-) -> tuple[int | None, str]:
+) -> tuple[int, str]:
     """Run read-only git inspection on repo_path with hooks/fsmonitor disabled and timeout."""
     cmd = [
         "git",
@@ -71,26 +72,42 @@ def _run_repo_git(
             start_new_session=True,
         )
         stdout, _ = proc.communicate(timeout=timeout_sec)
-        return proc.returncode, stdout.strip()
-    except subprocess.TimeoutExpired:
+        return int(proc.returncode), stdout.strip()
+    except subprocess.TimeoutExpired as exc:
         if proc is not None:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except OSError:
                 pass
             proc.communicate()
-        return None, ""
-    except OSError:
-        return None, ""
+        raise KelvaError(
+            "TX_SNAPSHOT_FAILED",
+            "Git inspection timed out while managing .kelva/ exclude",
+            exit_code=EXIT_BLOCK_OR_PROTOCOL,
+        ) from exc
+    except OSError as exc:
+        raise KelvaError(
+            "TX_SNAPSHOT_FAILED",
+            f"Failed to execute git while managing .kelva/ exclude: {type(exc).__name__}",
+            exit_code=EXIT_BLOCK_OR_PROTOCOL,
+        ) from exc
 
 
-def _resolve_repo_exclude_target(repo_path: Path) -> tuple[Path, Path] | None:
+def _resolve_repo_exclude_target(repo_path: Path) -> tuple[Path, Path]:
     rc_exc, raw_exclude = _run_repo_git(repo_path, ["rev-parse", "--git-path", "info/exclude"])
     if rc_exc != 0 or not raw_exclude:
-        return None
+        raise KelvaError(
+            "TX_SNAPSHOT_FAILED",
+            "Unable to resolve git info/exclude path",
+            exit_code=EXIT_BLOCK_OR_PROTOCOL,
+        )
     rc_common, raw_common = _run_repo_git(repo_path, ["rev-parse", "--git-common-dir"])
     if rc_common != 0 or not raw_common:
-        return None
+        raise KelvaError(
+            "TX_SNAPSHOT_FAILED",
+            "Unable to resolve git common directory",
+            exit_code=EXIT_BLOCK_OR_PROTOCOL,
+        )
     common_dir = Path(raw_common)
     if not common_dir.is_absolute():
         common_dir = repo_path / common_dir
@@ -109,10 +126,13 @@ def _ensure_repo_exclude_entry_with_meta(repo_path: Path) -> tuple[tuple[str, ..
     rc_check, _ = _run_repo_git(repo_path, ["check-ignore", "-q", ".kelva/"])
     if rc_check == 0:
         return (), False
-    resolved = _resolve_repo_exclude_target(repo_path)
-    if resolved is None:
-        return (), False
-    git_common_root, safe_exclude = resolved
+    if rc_check != 1:
+        raise KelvaError(
+            "TX_SNAPSHOT_FAILED",
+            f"Unexpected git check-ignore exit code: {rc_check}",
+            exit_code=EXIT_BLOCK_OR_PROTOCOL,
+        )
+    git_common_root, safe_exclude = _resolve_repo_exclude_target(repo_path)
     existing_info = _read_raw_exclude(git_common_root, safe_exclude)
     existing, file_mode = existing_info if existing_info is not None else (b"", 0o644)
     if any(line.strip() == _KELVA_EXCLUDE_BYTES for line in existing.splitlines()):
@@ -141,10 +161,7 @@ def _remove_repo_exclude_entries(
         return
     if (repo_path / ".kelva").exists():
         return
-    resolved = _resolve_repo_exclude_target(repo_path)
-    if resolved is None:
-        return
-    git_common_root, safe_exclude = resolved
+    git_common_root, safe_exclude = _resolve_repo_exclude_target(repo_path)
     existing_info = _read_raw_exclude(git_common_root, safe_exclude)
     if existing_info is None:
         return

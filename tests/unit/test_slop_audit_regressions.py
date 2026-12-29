@@ -379,6 +379,59 @@ class SlopAuditRegressionTests(unittest.TestCase):
                     self.assertEqual(exc3.read_bytes(), raw_prefix)
                     self.assertEqual(stat.S_IMODE(exc3.stat().st_mode), 0o600)
 
+            # Git launch/timeout failures must fail closed (TX_SNAPSHOT_FAILED) instead of committing.
+            from kelva.core.models import FileChangePlan, TxPlan
+
+            iso_home = tmp_path / "iso-home-git-fail"
+            iso_home.mkdir()
+            roots_fail = resolve_roots(home_arg=str(iso_home))
+            repo4 = tmp_path / "repo4"
+            _init_temp_git_repo(repo4)
+            (repo4 / "AGENTS.md").write_text("# Keep\n", encoding="utf-8")
+            fail_plan = TxPlan(
+                action="install",
+                scope="repo",
+                strategy="B",
+                exit_code=0,
+                proceed=True,
+                reason_code=None,
+                message="git-fail",
+                file_changes=(
+                    FileChangePlan(
+                        logical_path="AGENTS.md",
+                        existed_before=True,
+                        before_content="# Keep\n",
+                        after_content="# Changed\n",
+                        diff="",
+                        is_repo_scoped=True,
+                    ),
+                ),
+            )
+            class _TimeoutProc:
+                pid = 99999
+
+                def __init__(self, *args, **kwargs):
+                    pass
+
+                def communicate(self, timeout=None):
+                    if timeout is not None:
+                        raise subprocess.TimeoutExpired(cmd="git", timeout=timeout)
+                    return "", ""
+
+            for side_effect in (OSError("git missing"), _TimeoutProc):
+                with self.subTest(side_effect=side_effect):
+                    with (
+                        mock.patch("kelva.adapters.repo_exclude.subprocess.Popen", side_effect=side_effect),
+                        mock.patch("kelva.adapters.repo_exclude.os.killpg"),
+                    ):
+                        with self.assertRaises(KelvaError) as ctx_tx:
+                            tx_store.execute_tx_plan(roots_fail, fail_plan, repo_path=repo4)
+                        self.assertEqual(ctx_tx.exception.code, "TX_SNAPSHOT_FAILED")
+                        self.assertEqual((repo4 / "AGENTS.md").read_text(encoding="utf-8"), "# Keep\n")
+                        with self.assertRaises(KelvaError) as ctx_rm:
+                            repo_exclude._remove_repo_exclude_entries(repo, (".kelva/",))
+                        self.assertEqual(ctx_rm.exception.code, "TX_SNAPSHOT_FAILED")
+
     def test_08_live_smoke_child_env_strips_host_override_vars(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             roots = resolve_roots(home_arg=tmp)
