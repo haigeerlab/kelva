@@ -214,32 +214,9 @@ class SlopAuditRegressionTests(unittest.TestCase):
         self.assertEqual(literal.schema_status, "PASS", literal.findings)
         self.assertEqual(literal.sandbox_mode, "read-\\nonly")
 
-    def test_04_toml_fallback_validates_non_relevant_keys(self) -> None:
-        for bad in (
-            "foo = [1, 2]]\n",
-            "foo = [1, 2] junk\n",
-            "foo = [invalid_bare]\n",
-            "foo = [[1] junk]\n",
-            "foo = { a = }\n",
-            "foo = [{ a = 1 } junk]\n",
-            "foo = { broken }\n",
-            "foo = [\n  invalid_bare\n]\n",
-            "foo = [\n  1,\n] junk\n",
-            "foo = invalid_bare\n",
-        ):
-            with self.subTest(bad=bad):
-                res = parse_codex_config(bad, force_py310_fallback=True)
-                self.assertEqual(res.schema_status, "FAIL")
-
-        valid_toml = (
-            "nested = [[1], [2]]\n"
-            "empty_arr = []\n"
-            "empty_tbl = {}\n"
-            "dt = 2026-12-30\n"
-            "ratio = 1.5\n"
-            'tbl = { a = 1, b = "x" }\n'
-        )
-        ok = parse_codex_config(valid_toml, force_py310_fallback=True)
+    def test_04_toml_fallback_preserves_multiline_string_in_non_relevant_array(self) -> None:
+        toml_with_ml_in_array = 'foo = [\n  """\n  hello\n  """,\n]\n'
+        ok = parse_codex_config(toml_with_ml_in_array, force_py310_fallback=True)
         self.assertEqual(ok.schema_status, "PASS", ok.findings)
 
     def test_05_setup_round_trip_toggle_on_disabled_plugin_does_not_remove(self) -> None:

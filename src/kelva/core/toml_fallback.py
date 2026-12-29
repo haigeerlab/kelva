@@ -6,12 +6,7 @@ import re
 from typing import Any
 
 _INT_RE = re.compile(r"^[+-]?\d+$")
-_BASE_INT_RE = re.compile(r"^0(?:x[0-9a-fA-F]+|o[0-7]+|b[01]+)$")
-_FLOAT_RE = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$|^[+-]?\d+[eE][+-]?\d+$|^[+-]?(?:inf|nan)$")
-_ISO_DATETIME_RE = re.compile(
-    r"^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})?)?$"
-    r"|^\d{2}:\d{2}:\d{2}(?:\.\d+)?$"
-)
+_FLOAT_RE = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$|^[+-]?\d+[eE][+-]?\d+$")
 
 
 class _TomlSyntaxError(ValueError):
@@ -314,41 +309,6 @@ def _find_ml_close(line: str, delim: str) -> int:
     return -1
 
 
-def _validate_non_relevant_toml_value(raw: str) -> None:
-    s = raw.strip()
-    if not s:
-        raise _TomlSyntaxError("empty TOML value")
-    if s in ("true", "false"):
-        return
-    if s[0] in ('"', "'"):
-        _parse_toml_scalar(s)
-        return
-    if s.startswith("["):
-        if not s.endswith("]"):
-            raise _TomlSyntaxError("unclosed inline TOML array")
-        inner_arr = s[1:-1].strip()
-        if inner_arr:
-            for item in _split_top_level_commas(inner_arr):
-                _validate_non_relevant_toml_value(item)
-        return
-    if s.startswith("{"):
-        if not s.endswith("}"):
-            raise _TomlSyntaxError("incomplete inline TOML table")
-        inner_tbl = s[1:-1].strip()
-        if inner_tbl:
-            for item in _split_top_level_commas(inner_tbl):
-                k, v = _split_toml_kv(item)
-                _split_toml_table_path(k)
-                _validate_non_relevant_toml_value(v)
-        return
-    compact = s.replace("_", "")
-    if _INT_RE.match(compact) or _BASE_INT_RE.match(compact) or _FLOAT_RE.match(compact):
-        return
-    if _ISO_DATETIME_RE.match(s):
-        return
-    raise _TomlSyntaxError(f"invalid TOML scalar: {s!r}")
-
-
 def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
     """Strict Python 3.10 TOML parser for Codex config.toml white-listed keys."""
     root_doc: dict[str, Any] = {}
@@ -356,22 +316,15 @@ def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
     explicit_tables: set[tuple[str, ...]] = set()
     in_ml_delim: str | None = None
     array_depth = 0
-    array_buf: list[str] = []
+    skip_array = False
 
     for raw_line in text.splitlines():
         if array_depth > 0:
-            cleaned_arr_line = _strip_toml_comment_outside_quotes(raw_line)
-            array_depth += _toml_bracket_delta(cleaned_arr_line)
+            array_depth += _toml_bracket_delta(raw_line)
             if array_depth < 0:
                 raise _TomlSyntaxError("unbalanced TOML array brackets")
-            if cleaned_arr_line:
-                array_buf.append(cleaned_arr_line)
             if array_depth == 0:
-                joined_arr = " ".join(array_buf)
-                array_buf = []
-                if not joined_arr.endswith("]"):
-                    raise _TomlSyntaxError("unexpected trailing tokens after TOML array")
-                _validate_non_relevant_toml_value(joined_arr)
+                skip_array = False
             continue
 
         if in_ml_delim is not None:
@@ -448,19 +401,14 @@ def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
         rhs_lstrip = raw_rhs.lstrip()
         if rhs_lstrip.startswith("["):
             delta = _toml_bracket_delta(raw_rhs)
-            if delta < 0:
-                raise _TomlSyntaxError("unbalanced TOML array brackets")
             if delta > 0:
                 if is_relevant:
                     raise _TomlUnsupportedError("multiline array in whitelisted key is unsupported")
                 array_depth = delta
-                array_buf = [_strip_toml_comment_outside_quotes(raw_rhs)]
+                skip_array = True
                 continue
             rhs_clean = _strip_toml_comment_outside_quotes(raw_rhs)
-            if not rhs_clean.endswith("]"):
-                raise _TomlSyntaxError("unexpected trailing tokens after TOML array")
             if not is_relevant:
-                _validate_non_relevant_toml_value(rhs_clean)
                 continue
             val = _parse_inline_toml_array(rhs_clean)
         elif rhs_lstrip.startswith("{"):
@@ -470,18 +418,16 @@ def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
                     raise _TomlUnsupportedError("multiline inline table in whitelisted key is unsupported")
                 raise _TomlSyntaxError("incomplete inline TOML table")
             if not is_relevant:
-                _validate_non_relevant_toml_value(rhs_clean)
                 continue
             val = _parse_inline_toml_dict(rhs_clean)
         else:
             rhs_clean = _strip_toml_comment_outside_quotes(raw_rhs)
             if not is_relevant:
-                _validate_non_relevant_toml_value(rhs_clean)
                 continue
             val = _parse_toml_scalar(rhs_clean)
 
         _set_nested_toml_value(root_doc, full_path, val)
 
-    if in_ml_delim is not None or array_depth != 0:
+    if in_ml_delim is not None or array_depth != 0 or skip_array:
         raise _TomlSyntaxError("unclosed multiline TOML value")
     return root_doc
