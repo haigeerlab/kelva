@@ -17,6 +17,16 @@ from kelva.adapters.fs_safe import (
 )
 
 _KELVA_EXCLUDE_BYTES = b".kelva/"
+_GIT_REPO_OVERRIDE_KEYS: tuple[str, ...] = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+)
 
 
 def _read_raw_exclude(git_common_root: Path, safe_exclude: Path) -> tuple[bytes, int] | None:
@@ -48,10 +58,12 @@ def _run_repo_git(
         str(repo_path),
         *git_args,
     ]
+    child_env = {k: v for k, v in os.environ.items() if k not in _GIT_REPO_OVERRIDE_KEYS}
     proc: subprocess.Popen[str] | None = None
     try:
         proc = subprocess.Popen(
             cmd,
+            env=child_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
@@ -90,28 +102,40 @@ def _resolve_repo_exclude_target(repo_path: Path) -> tuple[Path, Path] | None:
     return git_common_root, safe_exclude
 
 
-def _ensure_repo_exclude_entry(repo_path: Path) -> tuple[str, ...]:
-    """Ensure `.kelva/` is ignored via git info/exclude (linked-worktree safe, never touches .gitignore)."""
+def _ensure_repo_exclude_entry_with_meta(repo_path: Path) -> tuple[tuple[str, ...], bool]:
+    """Ensure `.kelva/` is ignored via git info/exclude, reporting whether a leading newline was added."""
     if not (repo_path / ".git").exists():
-        return ()
+        return (), False
     rc_check, _ = _run_repo_git(repo_path, ["check-ignore", "-q", ".kelva/"])
     if rc_check == 0:
-        return ()
+        return (), False
     resolved = _resolve_repo_exclude_target(repo_path)
     if resolved is None:
-        return ()
+        return (), False
     git_common_root, safe_exclude = resolved
     existing_info = _read_raw_exclude(git_common_root, safe_exclude)
     existing, file_mode = existing_info if existing_info is not None else (b"", 0o644)
     if any(line.strip() == _KELVA_EXCLUDE_BYTES for line in existing.splitlines()):
-        return ()
-    sep = b"" if (not existing or existing.endswith(b"\n")) else b"\n"
+        return (), False
+    added_leading_newline = bool(existing) and not existing.endswith(b"\n")
+    sep = b"\n" if added_leading_newline else b""
     new_bytes = existing + sep + _KELVA_EXCLUDE_BYTES + b"\n"
     atomic_write_bytes(git_common_root, safe_exclude, new_bytes, mode=file_mode, dir_mode=0o755)
-    return (".kelva/",)
+    return (".kelva/",), added_leading_newline
 
 
-def _remove_repo_exclude_entries(repo_path: Path, entries: tuple[str, ...]) -> None:
+def _ensure_repo_exclude_entry(repo_path: Path) -> tuple[str, ...]:
+    """Ensure `.kelva/` is ignored via git info/exclude (linked-worktree safe, never touches .gitignore)."""
+    entries, _ = _ensure_repo_exclude_entry_with_meta(repo_path)
+    return entries
+
+
+def _remove_repo_exclude_entries(
+    repo_path: Path,
+    entries: tuple[str, ...],
+    *,
+    leading_newline: bool = False,
+) -> None:
     """Keep `.kelva/` excluded whenever snapshots/logs still reside inside `.kelva/`."""
     if not entries or not (repo_path / ".git").exists():
         return
@@ -126,5 +150,10 @@ def _remove_repo_exclude_entries(repo_path: Path, entries: tuple[str, ...]) -> N
         return
     existing, file_mode = existing_info
     remove_set = {entry.encode("utf-8") for entry in entries}
-    kept = [line for line in existing.splitlines(keepends=True) if line.strip() not in remove_set]
-    atomic_write_bytes(git_common_root, safe_exclude, b"".join(kept), mode=file_mode, dir_mode=0o755)
+    lines = existing.splitlines(keepends=True)
+    removed_last = bool(lines) and lines[-1].strip() in remove_set
+    kept = [line for line in lines if line.strip() not in remove_set]
+    out = b"".join(kept)
+    if leading_newline and removed_last and out.endswith(b"\n"):
+        out = out[:-1]
+    atomic_write_bytes(git_common_root, safe_exclude, out, mode=file_mode, dir_mode=0o755)

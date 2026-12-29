@@ -303,7 +303,7 @@ def _find_ml_close(line: str, delim: str) -> int:
                 bs += 1
                 k -= 1
             if bs % 2 == 1:
-                pos = idx + 3
+                pos = idx + 1
                 continue
         return idx
     return -1
@@ -391,7 +391,8 @@ def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
                     if after:
                         raise _TomlSyntaxError("unexpected tokens after multiline string")
                     inner_ml = tail[:close_idx]
-                    val = _decode_toml_basic_string(inner_ml) if ml == '"""' else inner_ml
+                    if is_relevant:
+                        val = _decode_toml_basic_string(inner_ml) if ml == '"""' else inner_ml
                 break
         if matched_ml:
             if is_relevant:

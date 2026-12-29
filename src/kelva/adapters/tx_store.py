@@ -26,7 +26,7 @@ from kelva.adapters.fs_safe import (
 )
 from kelva.adapters.host_cli import format_manual_plugin_command, run_host_plugin_action
 from kelva.adapters.repo_exclude import (
-    _ensure_repo_exclude_entry,
+    _ensure_repo_exclude_entry_with_meta,
     _remove_repo_exclude_entries,
 )
 from kelva.core.managed_block import inspect_managed_block
@@ -303,8 +303,12 @@ def _find_incomplete_tx(tx_root: Path) -> TxManifest | None:
             continue
         try:
             manifest = _load_manifest(child)
-        except KelvaError:
-            continue
+        except KelvaError as exc:
+            raise KelvaError(
+                "TX_SNAPSHOT_FAILED",
+                f"Corrupted transaction manifest in {child.name}: {exc.message}",
+                exit_code=EXIT_BLOCK_OR_PROTOCOL,
+            ) from exc
         if manifest.state in _INCOMPLETE_STATES:
             return manifest
     return None
@@ -376,7 +380,11 @@ def _rollback_snapshot(
     # 3. Roll back repo info/exclude additions if any.
     if scope == "repo" and repo_path is not None and manifest.exclude_entries_added:
         try:
-            _remove_repo_exclude_entries(repo_path, manifest.exclude_entries_added)
+            _remove_repo_exclude_entries(
+                repo_path,
+                manifest.exclude_entries_added,
+                leading_newline=manifest.exclude_leading_newline,
+            )
         except (KelvaError, OSError):
             ok = False
             manual_lines.append(f"Remove added .kelva/ entry from git info/exclude in {shlex.quote(str(repo_path))}")
@@ -407,7 +415,15 @@ def execute_tx_plan(
     )
 
     with acquire_scope_lock(roots, scope, repo_path):
-        incomplete = _find_incomplete_tx(tx_root)
+        try:
+            incomplete = _find_incomplete_tx(tx_root)
+        except KelvaError as exc:
+            return TxExecutionResult(
+                tx_manifest=None,
+                exit_code=exc.exit_code,
+                error_code=exc.code,
+                message=exc.message,
+            )
         if incomplete is not None:
             return TxExecutionResult(
                 tx_manifest=incomplete,
@@ -489,8 +505,9 @@ def execute_tx_plan(
             ]
 
             exclude_added: tuple[str, ...] = ()
+            exclude_leading_newline = False
             if scope == "repo" and repo_path is not None:
-                exclude_added = _ensure_repo_exclude_entry(repo_path)
+                exclude_added, exclude_leading_newline = _ensure_repo_exclude_entry_with_meta(repo_path)
 
             manifest = TxManifest(
                 tx_id=assigned_id,
@@ -503,6 +520,7 @@ def execute_tx_plan(
                 plugin_transitions=tuple(transitions),
                 skipped_actions=(),
                 exclude_entries_added=exclude_added,
+                exclude_leading_newline=exclude_leading_newline,
             )
             _save_manifest(tx_root, tx_dir, manifest)
         except (KelvaError, OSError) as exc:

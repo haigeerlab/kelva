@@ -364,6 +364,13 @@ _TX_SCOPES: dict[str, TxScope] = {"repo": "repo", "global": "global"}
 _STRATEGIES: dict[str, Strategy] = {
     "A": "A", "B": "B", "C": "C", "D": "D", "reconcile": "reconcile", "uninstall": "uninstall",
 }
+_TX_STATES: dict[str, TxState] = {
+    "INIT": "INIT", "PREFLIGHT": "PREFLIGHT", "SNAPSHOT_CREATED": "SNAPSHOT_CREATED",
+    "APPLYING": "APPLYING", "VERIFYING": "VERIFYING", "COMMITTED": "COMMITTED",
+    "AUTO_ROLLING_BACK": "AUTO_ROLLING_BACK", "ROLLED_BACK": "ROLLED_BACK",
+    "ROLLBACK_FAILED_MANUAL_RECOVERY": "ROLLBACK_FAILED_MANUAL_RECOVERY",
+    "MANUAL_ROLLING_BACK": "MANUAL_ROLLING_BACK",
+}
 
 
 @dataclass(frozen=True)
@@ -403,14 +410,18 @@ class PluginTransitionRecord:
         aft_raw = raw.get("after")
         if not isinstance(aft_raw, str) or aft_raw not in _PLUGIN_PRESENCES:
             raise ValueError(f"Invalid plugin transition after state: {aft_raw!r}")
+        intent_raw = raw.get("intentRecorded", False)
+        confirmed_raw = raw.get("confirmed", False)
+        if not isinstance(intent_raw, bool) or not isinstance(confirmed_raw, bool):
+            raise ValueError("Plugin transition boolean flags must be booleans")
         return cls(
             host=_HOST_IDS[host_raw],
             plugin=plugin_raw,
             before=_PLUGIN_PRESENCES[bef_raw],
             after=_PLUGIN_PRESENCES[aft_raw],
             method=str(raw.get("method", "cli")),
-            intent_recorded=bool(raw.get("intentRecorded", False)),
-            confirmed=bool(raw.get("confirmed", False)),
+            intent_recorded=intent_raw,
+            confirmed=confirmed_raw,
         )
 
 
@@ -426,9 +437,10 @@ class TxManifest:
     plugin_transitions: tuple[PluginTransitionRecord, ...] = ()
     skipped_actions: tuple[dict[str, str], ...] = ()
     exclude_entries_added: tuple[str, ...] = ()
+    exclude_leading_newline: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "schema": "kelva.tx_manifest/v1",
             "txId": self.tx_id,
             "scope": self.scope,
@@ -441,6 +453,9 @@ class TxManifest:
             "skippedActions": [dict(item) for item in self.skipped_actions],
             "excludeEntriesAdded": list(self.exclude_entries_added),
         }
+        if self.exclude_leading_newline:
+            payload["excludeLeadingNewline"] = True
+        return payload
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> TxManifest:
@@ -455,21 +470,12 @@ class TxManifest:
         strategy: Strategy = _STRATEGIES[strat_raw]
 
         state_raw = raw.get("state")
-        valid_states: dict[str, TxState] = {
-            "INIT": "INIT",
-            "PREFLIGHT": "PREFLIGHT",
-            "SNAPSHOT_CREATED": "SNAPSHOT_CREATED",
-            "APPLYING": "APPLYING",
-            "VERIFYING": "VERIFYING",
-            "COMMITTED": "COMMITTED",
-            "AUTO_ROLLING_BACK": "AUTO_ROLLING_BACK",
-            "ROLLED_BACK": "ROLLED_BACK",
-            "ROLLBACK_FAILED_MANUAL_RECOVERY": "ROLLBACK_FAILED_MANUAL_RECOVERY",
-            "MANUAL_ROLLING_BACK": "MANUAL_ROLLING_BACK",
-        }
-        if not isinstance(state_raw, str) or state_raw not in valid_states:
+        if not isinstance(state_raw, str) or state_raw not in _TX_STATES:
             raise ValueError(f"Invalid transaction state: {state_raw!r}")
-        state: TxState = valid_states[state_raw]
+        state: TxState = _TX_STATES[state_raw]
+        excl_nl = raw.get("excludeLeadingNewline", False)
+        if not isinstance(excl_nl, bool):
+            raise ValueError("excludeLeadingNewline must be a boolean")
         files = tuple(TxFileRecord.from_dict(item) for item in raw.get("files", []))
         transitions = tuple(PluginTransitionRecord.from_dict(item) for item in raw.get("pluginTransitions", []))
         skipped = tuple(
@@ -489,4 +495,5 @@ class TxManifest:
             plugin_transitions=transitions,
             skipped_actions=skipped,
             exclude_entries_added=excluded,
+            exclude_leading_newline=excl_nl,
         )

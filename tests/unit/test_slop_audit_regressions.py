@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -169,6 +170,8 @@ class SlopAuditRegressionTests(unittest.TestCase):
             {"host": "codex", "plugin": "kb", "before": "absent", "after": "bogus"},
             {"host": "codex", "plugin": "", "before": "absent", "after": "enabled"},
             {"host": "codex", "plugin": 42, "before": "absent", "after": "enabled"},
+            {"host": "codex", "plugin": "kb", "before": "absent", "after": "enabled", "intentRecorded": "false"},
+            {"host": "codex", "plugin": "kb", "before": "absent", "after": "enabled", "confirmed": "false"},
         ]
         for payload in bad_cases:
             with self.subTest(payload=payload):
@@ -199,6 +202,54 @@ class SlopAuditRegressionTests(unittest.TestCase):
                 tx_store._load_manifest(tx_dir)
             self.assertEqual(ctx.exception.code, "TX_SNAPSHOT_FAILED")
 
+        # Corrupted APPLYING snapshot blocks new execute_tx_plan instead of being silently skipped.
+        with tempfile.TemporaryDirectory() as tmp:
+            iso_home = Path(tmp) / "home"
+            repo = Path(tmp) / "repo"
+            iso_home.mkdir()
+            repo.mkdir()
+            (repo / "AGENTS.md").write_text("# Old\n", encoding="utf-8")
+            bad_tx_dir = repo / ".kelva" / "tx" / "tx-corrupt-applying"
+            bad_tx_dir.mkdir(parents=True)
+            (bad_tx_dir / "tx_manifest.json").write_text(
+                json.dumps({
+                    "txId": "tx-corrupt-applying",
+                    "scope": "repo",
+                    "strategy": "B",
+                    "state": "APPLYING",
+                    "exitCode": 0,
+                    "createdAt": "2026-12-30T00:00:00Z",
+                    "files": [],
+                    "pluginTransitions": [{"host": "codex", "plugin": "kb", "before": "absent", "after": "enabled", "intentRecorded": "false"}],
+                }),
+                encoding="utf-8",
+            )
+            roots = resolve_roots(home_arg=str(iso_home))
+            from kelva.core.models import FileChangePlan, TxPlan
+            plan = TxPlan(
+                action="install",
+                scope="repo",
+                strategy="B",
+                exit_code=0,
+                proceed=True,
+                reason_code=None,
+                message="test",
+                file_changes=(
+                    FileChangePlan(
+                        logical_path="AGENTS.md",
+                        existed_before=True,
+                        before_content="# Old\n",
+                        after_content="# New\n",
+                        diff="",
+                        is_repo_scoped=True,
+                    ),
+                ),
+            )
+            res = tx_store.execute_tx_plan(roots, plan, repo_path=repo)
+            self.assertEqual(res.error_code, "TX_SNAPSHOT_FAILED")
+            self.assertIn("tx-corrupt-applying", res.message)
+            self.assertEqual((repo / "AGENTS.md").read_text(encoding="utf-8"), "# Old\n")
+
     def test_03_toml_fallback_single_line_multiline_strings(self) -> None:
         esc_close = parse_codex_config('other = """a \\""" # still"""\n', force_py310_fallback=True)
         self.assertEqual(esc_close.schema_status, "PASS", esc_close.findings)
@@ -207,8 +258,18 @@ class SlopAuditRegressionTests(unittest.TestCase):
         self.assertEqual(decoded.schema_status, "PASS", decoded.findings)
         self.assertEqual(decoded.sandbox_mode, "read-\nonly")
 
-        bad_esc = parse_codex_config('other = """\\q"""\n', force_py310_fallback=True)
+        bad_esc = parse_codex_config('sandbox_mode = """\\q"""\n', force_py310_fallback=True)
         self.assertEqual(bad_esc.schema_status, "FAIL")
+
+        non_rel_skip = parse_codex_config('other = """\\q"""\n', force_py310_fallback=True)
+        self.assertEqual(non_rel_skip.schema_status, "PASS", non_rel_skip.findings)
+
+        adj_toml = 'sandbox_mode = """example\\""""\n'
+        adj = parse_codex_config(adj_toml, force_py310_fallback=True)
+        self.assertEqual(adj.schema_status, "PASS", adj.findings)
+        self.assertEqual(adj.sandbox_mode, 'example"')
+        if sys.version_info >= (3, 11):
+            self.assertEqual(adj, parse_codex_config(adj_toml, force_py310_fallback=False))
 
         literal = parse_codex_config("sandbox_mode = '''read-\\nonly'''\n", force_py310_fallback=True)
         self.assertEqual(literal.schema_status, "PASS", literal.findings)
@@ -266,9 +327,9 @@ class SlopAuditRegressionTests(unittest.TestCase):
             os.symlink(str(outside), str(exclude))
 
             with self.assertRaises(KelvaError):
-                tx_store._ensure_repo_exclude_entry(repo)
+                repo_exclude._ensure_repo_exclude_entry(repo)
             with self.assertRaises(KelvaError):
-                tx_store._remove_repo_exclude_entries(repo, (".kelva/",))
+                repo_exclude._remove_repo_exclude_entries(repo, (".kelva/",))
 
             calls: list[tuple[list[str], dict[str, object]]] = []
 
@@ -285,32 +346,38 @@ class SlopAuditRegressionTests(unittest.TestCase):
 
             repo2 = tmp_path / "repo2"
             _init_temp_git_repo(repo2)
-            with mock.patch("kelva.adapters.repo_exclude.subprocess.Popen", side_effect=fake_popen):
+            with (
+                mock.patch.dict(os.environ, {"GIT_DIR": "/tmp/evil-git-dir"}, clear=False),
+                mock.patch("kelva.adapters.repo_exclude.subprocess.Popen", side_effect=fake_popen),
+            ):
                 repo_exclude._run_repo_git(repo2, ["check-ignore", "-q", ".kelva/"])
             self.assertEqual(len(calls), 1)
             cmd_run, popen_kw = calls[0]
             self.assertIn("core.fsmonitor=false", cmd_run)
             self.assertIn("core.hooksPath=/dev/null", cmd_run)
             env_used = popen_kw.get("env")
+            self.assertIsInstance(env_used, dict)
             if isinstance(env_used, dict):
+                self.assertNotIn("GIT_DIR", env_used)
                 self.assertNotEqual(env_used.get("GIT_CONFIG_GLOBAL"), "/dev/null")
 
-            # Preserve raw non-UTF-8 bytes in info/exclude when appending and removing `.kelva/`.
+            # Preserve raw non-UTF-8 bytes and permissions (with and without trailing newline).
             repo3 = tmp_path / "repo3"
             _init_temp_git_repo(repo3)
             exc3 = repo3 / ".git" / "info" / "exclude"
-            raw_prefix = b"# \xff\xfe raw-bytes\n*.tmp\n"
-            exc3.write_bytes(raw_prefix)
-            os.chmod(exc3, 0o600)
-            added = repo_exclude._ensure_repo_exclude_entry(repo3)
-            self.assertEqual(added, (".kelva/",))
-            after_add = exc3.read_bytes()
-            self.assertTrue(after_add.startswith(raw_prefix))
-            self.assertIn(b".kelva/\n", after_add)
-            self.assertEqual(stat.S_IMODE(exc3.stat().st_mode), 0o600)
-            repo_exclude._remove_repo_exclude_entries(repo3, added)
-            self.assertEqual(exc3.read_bytes(), raw_prefix)
-            self.assertEqual(stat.S_IMODE(exc3.stat().st_mode), 0o600)
+            for raw_prefix in (b"# \xff\xfe raw-bytes\n*.tmp\n", b"# \xff\xfe raw\n*.tmp"):
+                with self.subTest(raw_prefix=raw_prefix):
+                    exc3.write_bytes(raw_prefix)
+                    os.chmod(exc3, 0o600)
+                    added, leading_nl = repo_exclude._ensure_repo_exclude_entry_with_meta(repo3)
+                    self.assertEqual(added, (".kelva/",))
+                    after_add = exc3.read_bytes()
+                    self.assertTrue(after_add.startswith(raw_prefix))
+                    self.assertIn(b".kelva/\n", after_add)
+                    self.assertEqual(stat.S_IMODE(exc3.stat().st_mode), 0o600)
+                    repo_exclude._remove_repo_exclude_entries(repo3, added, leading_newline=leading_nl)
+                    self.assertEqual(exc3.read_bytes(), raw_prefix)
+                    self.assertEqual(stat.S_IMODE(exc3.stat().st_mode), 0o600)
 
     def test_08_live_smoke_child_env_strips_host_override_vars(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
