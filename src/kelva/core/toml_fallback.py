@@ -356,15 +356,22 @@ def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
     explicit_tables: set[tuple[str, ...]] = set()
     in_ml_delim: str | None = None
     array_depth = 0
-    skip_array = False
+    array_buf: list[str] = []
 
     for raw_line in text.splitlines():
         if array_depth > 0:
-            array_depth += _toml_bracket_delta(raw_line)
+            cleaned_arr_line = _strip_toml_comment_outside_quotes(raw_line)
+            array_depth += _toml_bracket_delta(cleaned_arr_line)
             if array_depth < 0:
                 raise _TomlSyntaxError("unbalanced TOML array brackets")
+            if cleaned_arr_line:
+                array_buf.append(cleaned_arr_line)
             if array_depth == 0:
-                skip_array = False
+                joined_arr = " ".join(array_buf)
+                array_buf = []
+                if not joined_arr.endswith("]"):
+                    raise _TomlSyntaxError("unexpected trailing tokens after TOML array")
+                _validate_non_relevant_toml_value(joined_arr)
             continue
 
         if in_ml_delim is not None:
@@ -447,7 +454,7 @@ def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
                 if is_relevant:
                     raise _TomlUnsupportedError("multiline array in whitelisted key is unsupported")
                 array_depth = delta
-                skip_array = True
+                array_buf = [_strip_toml_comment_outside_quotes(raw_rhs)]
                 continue
             rhs_clean = _strip_toml_comment_outside_quotes(raw_rhs)
             if not rhs_clean.endswith("]"):
@@ -475,6 +482,6 @@ def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
 
         _set_nested_toml_value(root_doc, full_path, val)
 
-    if in_ml_delim is not None or array_depth != 0 or skip_array:
+    if in_ml_delim is not None or array_depth != 0:
         raise _TomlSyntaxError("unclosed multiline TOML value")
     return root_doc

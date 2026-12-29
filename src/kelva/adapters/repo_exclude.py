@@ -19,14 +19,14 @@ from kelva.adapters.fs_safe import (
 _KELVA_EXCLUDE_BYTES = b".kelva/"
 
 
-def _read_raw_exclude(git_common_root: Path, safe_exclude: Path) -> bytes | None:
+def _read_raw_exclude(git_common_root: Path, safe_exclude: Path) -> tuple[bytes, int] | None:
     if not _exists_or_symlink(safe_exclude):
         return None
     resolved = safe_resolve_under(git_common_root, safe_exclude, allow_missing=False)
     st = _safe_stat(resolved, follow_symlinks=True)
     if st is None or not stat.S_ISREG(st.st_mode):
         return None
-    return resolved.read_bytes()
+    return resolved.read_bytes(), stat.S_IMODE(st.st_mode)
 
 
 def _run_repo_git(
@@ -101,12 +101,13 @@ def _ensure_repo_exclude_entry(repo_path: Path) -> tuple[str, ...]:
     if resolved is None:
         return ()
     git_common_root, safe_exclude = resolved
-    existing = _read_raw_exclude(git_common_root, safe_exclude) or b""
+    existing_info = _read_raw_exclude(git_common_root, safe_exclude)
+    existing, file_mode = existing_info if existing_info is not None else (b"", 0o644)
     if any(line.strip() == _KELVA_EXCLUDE_BYTES for line in existing.splitlines()):
         return ()
     sep = b"" if (not existing or existing.endswith(b"\n")) else b"\n"
     new_bytes = existing + sep + _KELVA_EXCLUDE_BYTES + b"\n"
-    atomic_write_bytes(git_common_root, safe_exclude, new_bytes, mode=0o644, dir_mode=0o755)
+    atomic_write_bytes(git_common_root, safe_exclude, new_bytes, mode=file_mode, dir_mode=0o755)
     return (".kelva/",)
 
 
@@ -120,9 +121,10 @@ def _remove_repo_exclude_entries(repo_path: Path, entries: tuple[str, ...]) -> N
     if resolved is None:
         return
     git_common_root, safe_exclude = resolved
-    existing = _read_raw_exclude(git_common_root, safe_exclude)
-    if existing is None:
+    existing_info = _read_raw_exclude(git_common_root, safe_exclude)
+    if existing_info is None:
         return
+    existing, file_mode = existing_info
     remove_set = {entry.encode("utf-8") for entry in entries}
     kept = [line for line in existing.splitlines(keepends=True) if line.strip() not in remove_set]
-    atomic_write_bytes(git_common_root, safe_exclude, b"".join(kept), mode=0o644, dir_mode=0o755)
+    atomic_write_bytes(git_common_root, safe_exclude, b"".join(kept), mode=file_mode, dir_mode=0o755)

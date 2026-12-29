@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -222,6 +223,8 @@ class SlopAuditRegressionTests(unittest.TestCase):
             "foo = { a = }\n",
             "foo = [{ a = 1 } junk]\n",
             "foo = { broken }\n",
+            "foo = [\n  invalid_bare\n]\n",
+            "foo = [\n  1,\n] junk\n",
             "foo = invalid_bare\n",
         ):
             with self.subTest(bad=bad):
@@ -321,13 +324,16 @@ class SlopAuditRegressionTests(unittest.TestCase):
             exc3 = repo3 / ".git" / "info" / "exclude"
             raw_prefix = b"# \xff\xfe raw-bytes\n*.tmp\n"
             exc3.write_bytes(raw_prefix)
+            os.chmod(exc3, 0o600)
             added = repo_exclude._ensure_repo_exclude_entry(repo3)
             self.assertEqual(added, (".kelva/",))
             after_add = exc3.read_bytes()
             self.assertTrue(after_add.startswith(raw_prefix))
             self.assertIn(b".kelva/\n", after_add)
+            self.assertEqual(stat.S_IMODE(exc3.stat().st_mode), 0o600)
             repo_exclude._remove_repo_exclude_entries(repo3, added)
             self.assertEqual(exc3.read_bytes(), raw_prefix)
+            self.assertEqual(stat.S_IMODE(exc3.stat().st_mode), 0o600)
 
     def test_08_live_smoke_child_env_strips_host_override_vars(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
