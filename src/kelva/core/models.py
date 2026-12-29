@@ -358,6 +358,23 @@ class TxFileRecord:
         )
 
 
+_HOST_IDS: dict[str, HostId] = {"agy": "agy", "claude": "claude", "codex": "codex"}
+_PLUGIN_PRESENCES: dict[str, PluginPresence] = {
+    "enabled": "enabled",
+    "disabled": "disabled",
+    "absent": "absent",
+}
+_TX_SCOPES: dict[str, TxScope] = {"repo": "repo", "global": "global"}
+_STRATEGIES: dict[str, Strategy] = {
+    "A": "A",
+    "B": "B",
+    "C": "C",
+    "D": "D",
+    "reconcile": "reconcile",
+    "uninstall": "uninstall",
+}
+
+
 @dataclass(frozen=True)
 class PluginTransitionRecord:
     host: HostId
@@ -382,35 +399,22 @@ class PluginTransitionRecord:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> PluginTransitionRecord:
         host_raw = raw.get("host")
-        if host_raw == "agy":
-            host: HostId = "agy"
-        elif host_raw == "claude":
-            host = "claude"
-        elif host_raw == "codex":
-            host = "codex"
-        else:
+        if not isinstance(host_raw, str) or host_raw not in _HOST_IDS:
             raise ValueError(f"Invalid plugin transition host: {host_raw!r}")
         plugin_raw = raw.get("plugin")
         if not isinstance(plugin_raw, str) or not plugin_raw:
             raise ValueError(f"Invalid plugin transition plugin id: {plugin_raw!r}")
-        valid_presence: dict[str, PluginPresence] = {
-            "enabled": "enabled",
-            "disabled": "disabled",
-            "absent": "absent",
-        }
         bef_raw = raw.get("before")
-        if not isinstance(bef_raw, str) or bef_raw not in valid_presence:
+        if not isinstance(bef_raw, str) or bef_raw not in _PLUGIN_PRESENCES:
             raise ValueError(f"Invalid plugin transition before state: {bef_raw!r}")
-        before: PluginPresence = valid_presence[bef_raw]
         aft_raw = raw.get("after")
-        if not isinstance(aft_raw, str) or aft_raw not in valid_presence:
+        if not isinstance(aft_raw, str) or aft_raw not in _PLUGIN_PRESENCES:
             raise ValueError(f"Invalid plugin transition after state: {aft_raw!r}")
-        after: PluginPresence = valid_presence[aft_raw]
         return cls(
-            host=host,
+            host=_HOST_IDS[host_raw],
             plugin=plugin_raw,
-            before=before,
-            after=after,
+            before=_PLUGIN_PRESENCES[bef_raw],
+            after=_PLUGIN_PRESENCES[aft_raw],
             method=str(raw.get("method", "cli")),
             intent_recorded=bool(raw.get("intentRecorded", False)),
             confirmed=bool(raw.get("confirmed", False)),
@@ -448,29 +452,14 @@ class TxManifest:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> TxManifest:
         scope_raw = raw.get("scope")
-        if scope_raw == "repo":
-            scope: TxScope = "repo"
-        elif scope_raw == "global":
-            scope = "global"
-        else:
+        if not isinstance(scope_raw, str) or scope_raw not in _TX_SCOPES:
             raise ValueError(f"Invalid transaction scope: {scope_raw!r}")
+        scope: TxScope = _TX_SCOPES[scope_raw]
 
         strat_raw = raw.get("strategy")
-        strategy: Strategy
-        if strat_raw == "A":
-            strategy = "A"
-        elif strat_raw == "B":
-            strategy = "B"
-        elif strat_raw == "C":
-            strategy = "C"
-        elif strat_raw == "D":
-            strategy = "D"
-        elif strat_raw == "reconcile":
-            strategy = "reconcile"
-        elif strat_raw == "uninstall":
-            strategy = "uninstall"
-        else:
+        if not isinstance(strat_raw, str) or strat_raw not in _STRATEGIES:
             raise ValueError(f"Invalid transaction strategy: {strat_raw!r}")
+        strategy: Strategy = _STRATEGIES[strat_raw]
 
         state_raw = raw.get("state")
         valid_states: dict[str, TxState] = {

@@ -12,7 +12,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from kelva.adapters import fs_safe, host_cli, live_smoke, runtime_probe, tx_store
+from kelva.adapters import fs_safe, host_cli, live_smoke, repo_exclude, runtime_probe, tx_store
 from kelva.adapters.fs_safe import resolve_roots
 from kelva.cli import main as cli_main
 from kelva.core.host_schema import HostConfigResult, ParsedPluginEntry, parse_codex_config
@@ -274,8 +274,8 @@ class SlopAuditRegressionTests(unittest.TestCase):
 
             repo2 = tmp_path / "repo2"
             _init_temp_git_repo(repo2)
-            with mock.patch("kelva.adapters.tx_store.subprocess.Popen", side_effect=fake_popen):
-                tx_store._run_repo_git(repo2, ["check-ignore", "-q", ".kelva/"])
+            with mock.patch("kelva.adapters.repo_exclude.subprocess.Popen", side_effect=fake_popen):
+                repo_exclude._run_repo_git(repo2, ["check-ignore", "-q", ".kelva/"])
             self.assertEqual(len(calls), 1)
             cmd_run, popen_kw = calls[0]
             self.assertIn("core.fsmonitor=false", cmd_run)
