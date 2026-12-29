@@ -338,7 +338,7 @@ class SlopAuditRegressionTests(unittest.TestCase):
                 pid = 99999
 
                 def communicate(self, timeout=None):
-                    return "", ""
+                    return b"", b""
 
             def fake_popen(cmd, **kwargs):
                 calls.append((list(cmd), dict(kwargs)))
@@ -416,7 +416,7 @@ class SlopAuditRegressionTests(unittest.TestCase):
                 def communicate(self, timeout=None):
                     if timeout is not None:
                         raise subprocess.TimeoutExpired(cmd="git", timeout=timeout)
-                    return "", ""
+                    return b"", b""
 
             for side_effect in (OSError("git missing"), _TimeoutProc):
                 with self.subTest(side_effect=side_effect):

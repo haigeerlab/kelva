@@ -60,19 +60,18 @@ def _run_repo_git(
         *git_args,
     ]
     child_env = {k: v for k, v in os.environ.items() if k not in _GIT_REPO_OVERRIDE_KEYS}
-    proc: subprocess.Popen[str] | None = None
+    proc: subprocess.Popen[bytes] | None = None
     try:
         proc = subprocess.Popen(
             cmd,
             env=child_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            text=True,
             shell=False,
             start_new_session=True,
         )
-        stdout, _ = proc.communicate(timeout=timeout_sec)
-        return int(proc.returncode), stdout.strip()
+        raw_stdout, _ = proc.communicate(timeout=timeout_sec)
+        return int(proc.returncode), os.fsdecode(raw_stdout).strip()
     except subprocess.TimeoutExpired as exc:
         if proc is not None:
             try:
@@ -85,7 +84,7 @@ def _run_repo_git(
             "Git inspection timed out while managing .kelva/ exclude",
             exit_code=EXIT_BLOCK_OR_PROTOCOL,
         ) from exc
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise KelvaError(
             "TX_SNAPSHOT_FAILED",
             f"Failed to execute git while managing .kelva/ exclude: {type(exc).__name__}",
