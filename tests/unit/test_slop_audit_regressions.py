@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from kelva.adapters import fs_safe, host_cli, live_smoke, repo_exclude, runtime_probe, tx_store
@@ -173,6 +174,30 @@ class SlopAuditRegressionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     PluginTransitionRecord.from_dict(payload)
 
+        # Non-object transition record fails closed via tx_store loader as TX_SNAPSHOT_FAILED.
+        non_obj: Any = None
+        with self.assertRaises(ValueError):
+            PluginTransitionRecord.from_dict(non_obj)
+        with tempfile.TemporaryDirectory() as tmp:
+            tx_dir = Path(tmp) / "tx1"
+            tx_dir.mkdir()
+            (tx_dir / "tx_manifest.json").write_text(
+                json.dumps({
+                    "txId": "tx1",
+                    "scope": "global",
+                    "strategy": "A",
+                    "state": "COMMITTED",
+                    "exitCode": 0,
+                    "createdAt": "2026-12-30T00:00:00Z",
+                    "files": [],
+                    "pluginTransitions": [None],
+                }),
+                encoding="utf-8",
+            )
+            with self.assertRaises(KelvaError) as ctx:
+                tx_store._load_manifest(tx_dir)
+            self.assertEqual(ctx.exception.code, "TX_SNAPSHOT_FAILED")
+
     def test_03_toml_fallback_single_line_multiline_strings(self) -> None:
         esc_close = parse_codex_config('other = """a \\""" # still"""\n', force_py310_fallback=True)
         self.assertEqual(esc_close.schema_status, "PASS", esc_close.findings)
@@ -192,6 +217,10 @@ class SlopAuditRegressionTests(unittest.TestCase):
         for bad in (
             "foo = [1, 2]]\n",
             "foo = [1, 2] junk\n",
+            "foo = [invalid_bare]\n",
+            "foo = [[1] junk]\n",
+            "foo = { a = }\n",
+            "foo = [{ a = 1 } junk]\n",
             "foo = { broken }\n",
             "foo = invalid_bare\n",
         ):
@@ -201,6 +230,8 @@ class SlopAuditRegressionTests(unittest.TestCase):
 
         valid_toml = (
             "nested = [[1], [2]]\n"
+            "empty_arr = []\n"
+            "empty_tbl = {}\n"
             "dt = 2026-12-30\n"
             "ratio = 1.5\n"
             'tbl = { a = 1, b = "x" }\n'
@@ -284,6 +315,20 @@ class SlopAuditRegressionTests(unittest.TestCase):
             if isinstance(env_used, dict):
                 self.assertNotEqual(env_used.get("GIT_CONFIG_GLOBAL"), "/dev/null")
 
+            # Preserve raw non-UTF-8 bytes in info/exclude when appending and removing `.kelva/`.
+            repo3 = tmp_path / "repo3"
+            _init_temp_git_repo(repo3)
+            exc3 = repo3 / ".git" / "info" / "exclude"
+            raw_prefix = b"# \xff\xfe raw-bytes\n*.tmp\n"
+            exc3.write_bytes(raw_prefix)
+            added = repo_exclude._ensure_repo_exclude_entry(repo3)
+            self.assertEqual(added, (".kelva/",))
+            after_add = exc3.read_bytes()
+            self.assertTrue(after_add.startswith(raw_prefix))
+            self.assertIn(b".kelva/\n", after_add)
+            repo_exclude._remove_repo_exclude_entries(repo3, added)
+            self.assertEqual(exc3.read_bytes(), raw_prefix)
+
     def test_08_live_smoke_child_env_strips_host_override_vars(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             roots = resolve_roots(home_arg=tmp)
@@ -297,6 +342,18 @@ class SlopAuditRegressionTests(unittest.TestCase):
             self.assertNotIn("ANTIGRAVITY_CONFIG_DIR", child)
             self.assertNotIn("GEMINI_CONFIG_DIR", child)
             self.assertEqual(child.get("CLAUDE_CONFIG_DIR"), str(roots.home / ".claude"))
+
+            # Default host config dir symlinked outside isolated home must fail closed.
+            outside_cfg = Path(tmp) / "outside-codex"
+            outside_cfg.mkdir()
+            iso_home = Path(tmp) / "iso-home"
+            iso_home.mkdir()
+            os.symlink(str(outside_cfg), str(iso_home / ".codex"))
+            iso_roots = resolve_roots(home_arg=str(iso_home))
+            with mock.patch("kelva.adapters.live_smoke.shutil.which", return_value="/bin/echo"):
+                blocked, _, reason = live_smoke.run_live_probes("codex", roots=iso_roots)
+            self.assertTrue(blocked)
+            self.assertEqual(reason, "live_isolation_escape")
 
     def test_09_runtime_probe_kills_pgroup_before_tempdir_cleanup(self) -> None:
         events: list[str] = []

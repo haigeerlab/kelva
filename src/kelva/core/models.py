@@ -359,19 +359,10 @@ class TxFileRecord:
 
 
 _HOST_IDS: dict[str, HostId] = {"agy": "agy", "claude": "claude", "codex": "codex"}
-_PLUGIN_PRESENCES: dict[str, PluginPresence] = {
-    "enabled": "enabled",
-    "disabled": "disabled",
-    "absent": "absent",
-}
+_PLUGIN_PRESENCES: dict[str, PluginPresence] = {"enabled": "enabled", "disabled": "disabled", "absent": "absent"}
 _TX_SCOPES: dict[str, TxScope] = {"repo": "repo", "global": "global"}
 _STRATEGIES: dict[str, Strategy] = {
-    "A": "A",
-    "B": "B",
-    "C": "C",
-    "D": "D",
-    "reconcile": "reconcile",
-    "uninstall": "uninstall",
+    "A": "A", "B": "B", "C": "C", "D": "D", "reconcile": "reconcile", "uninstall": "uninstall",
 }
 
 
@@ -398,6 +389,8 @@ class PluginTransitionRecord:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> PluginTransitionRecord:
+        if not isinstance(raw, dict):
+            raise ValueError("Plugin transition record must be an object")
         host_raw = raw.get("host")
         if not isinstance(host_raw, str) or host_raw not in _HOST_IDS:
             raise ValueError(f"Invalid plugin transition host: {host_raw!r}")

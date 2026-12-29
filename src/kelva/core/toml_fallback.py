@@ -314,7 +314,7 @@ def _find_ml_close(line: str, delim: str) -> int:
     return -1
 
 
-def _validate_non_relevant_toml_scalar(raw: str) -> None:
+def _validate_non_relevant_toml_value(raw: str) -> None:
     s = raw.strip()
     if not s:
         raise _TomlSyntaxError("empty TOML value")
@@ -322,6 +322,24 @@ def _validate_non_relevant_toml_scalar(raw: str) -> None:
         return
     if s[0] in ('"', "'"):
         _parse_toml_scalar(s)
+        return
+    if s.startswith("["):
+        if not s.endswith("]"):
+            raise _TomlSyntaxError("unclosed inline TOML array")
+        inner_arr = s[1:-1].strip()
+        if inner_arr:
+            for item in _split_top_level_commas(inner_arr):
+                _validate_non_relevant_toml_value(item)
+        return
+    if s.startswith("{"):
+        if not s.endswith("}"):
+            raise _TomlSyntaxError("incomplete inline TOML table")
+        inner_tbl = s[1:-1].strip()
+        if inner_tbl:
+            for item in _split_top_level_commas(inner_tbl):
+                k, v = _split_toml_kv(item)
+                _split_toml_table_path(k)
+                _validate_non_relevant_toml_value(v)
         return
     compact = s.replace("_", "")
     if _INT_RE.match(compact) or _BASE_INT_RE.match(compact) or _FLOAT_RE.match(compact):
@@ -435,7 +453,7 @@ def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
             if not rhs_clean.endswith("]"):
                 raise _TomlSyntaxError("unexpected trailing tokens after TOML array")
             if not is_relevant:
-                _split_top_level_commas(rhs_clean[1:-1])
+                _validate_non_relevant_toml_value(rhs_clean)
                 continue
             val = _parse_inline_toml_array(rhs_clean)
         elif rhs_lstrip.startswith("{"):
@@ -445,17 +463,13 @@ def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
                     raise _TomlUnsupportedError("multiline inline table in whitelisted key is unsupported")
                 raise _TomlSyntaxError("incomplete inline TOML table")
             if not is_relevant:
-                inner_tbl = rhs_clean[1:-1].strip()
-                if inner_tbl:
-                    for item in _split_top_level_commas(inner_tbl):
-                        k, _ = _split_toml_kv(item)
-                        _split_toml_table_path(k)
+                _validate_non_relevant_toml_value(rhs_clean)
                 continue
             val = _parse_inline_toml_dict(rhs_clean)
         else:
             rhs_clean = _strip_toml_comment_outside_quotes(raw_rhs)
             if not is_relevant:
-                _validate_non_relevant_toml_scalar(rhs_clean)
+                _validate_non_relevant_toml_value(rhs_clean)
                 continue
             val = _parse_toml_scalar(rhs_clean)
 

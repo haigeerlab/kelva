@@ -4,17 +4,29 @@ from __future__ import annotations
 
 import os
 import signal
+import stat
 import subprocess
 from pathlib import Path
 
 from kelva.adapters.fs_safe import (
-    atomic_write_text,
+    _exists_or_symlink,
+    _safe_stat,
+    atomic_write_bytes,
     refuse_if_symlink_target,
-    safe_read_text,
     safe_resolve_under,
 )
 
-_KELVA_EXCLUDE_ENTRY = ".kelva/"
+_KELVA_EXCLUDE_BYTES = b".kelva/"
+
+
+def _read_raw_exclude(git_common_root: Path, safe_exclude: Path) -> bytes | None:
+    if not _exists_or_symlink(safe_exclude):
+        return None
+    resolved = safe_resolve_under(git_common_root, safe_exclude, allow_missing=False)
+    st = _safe_stat(resolved, follow_symlinks=True)
+    if st is None or not stat.S_ISREG(st.st_mode):
+        return None
+    return resolved.read_bytes()
 
 
 def _run_repo_git(
@@ -89,14 +101,13 @@ def _ensure_repo_exclude_entry(repo_path: Path) -> tuple[str, ...]:
     if resolved is None:
         return ()
     git_common_root, safe_exclude = resolved
-    existing = safe_read_text(git_common_root, safe_exclude) or ""
-    lines = [line.strip() for line in existing.splitlines()]
-    if _KELVA_EXCLUDE_ENTRY in lines:
+    existing = _read_raw_exclude(git_common_root, safe_exclude) or b""
+    if any(line.strip() == _KELVA_EXCLUDE_BYTES for line in existing.splitlines()):
         return ()
-    sep = "" if (not existing or existing.endswith("\n")) else "\n"
-    new_text = f"{existing}{sep}{_KELVA_EXCLUDE_ENTRY}\n"
-    atomic_write_text(git_common_root, safe_exclude, new_text, default_mode=0o644)
-    return (_KELVA_EXCLUDE_ENTRY,)
+    sep = b"" if (not existing or existing.endswith(b"\n")) else b"\n"
+    new_bytes = existing + sep + _KELVA_EXCLUDE_BYTES + b"\n"
+    atomic_write_bytes(git_common_root, safe_exclude, new_bytes, mode=0o644, dir_mode=0o755)
+    return (".kelva/",)
 
 
 def _remove_repo_exclude_entries(repo_path: Path, entries: tuple[str, ...]) -> None:
@@ -109,10 +120,9 @@ def _remove_repo_exclude_entries(repo_path: Path, entries: tuple[str, ...]) -> N
     if resolved is None:
         return
     git_common_root, safe_exclude = resolved
-    existing = safe_read_text(git_common_root, safe_exclude)
+    existing = _read_raw_exclude(git_common_root, safe_exclude)
     if existing is None:
         return
-    remove_set = set(entries)
-    lines = existing.splitlines(keepends=True)
-    kept = [line for line in lines if line.strip() not in remove_set]
-    atomic_write_text(git_common_root, safe_exclude, "".join(kept), default_mode=0o644)
+    remove_set = {entry.encode("utf-8") for entry in entries}
+    kept = [line for line in existing.splitlines(keepends=True) if line.strip() not in remove_set]
+    atomic_write_bytes(git_common_root, safe_exclude, b"".join(kept), mode=0o644, dir_mode=0o755)
