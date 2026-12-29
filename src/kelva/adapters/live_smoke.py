@@ -57,13 +57,24 @@ def _build_readonly_argv(host: HostId, exe: str, sandbox: Path, prompt: str) -> 
     return None
 
 
+_HOST_ENV_STRIP_KEYS: tuple[str, ...] = (
+    "CLAUDE_CONFIG_DIR",
+    "GEMINI_CONFIG_DIR",
+    "ANTIGRAVITY_CONFIG_DIR",
+    "XDG_CONFIG_HOME",
+    "CODEX_HOME",
+)
+
+
 def _build_child_env(roots: IsolatedRoots | None) -> dict[str, str]:
-    env = dict(os.environ)
     if roots is not None and roots.isolated:
+        env = {k: v for k, v in os.environ.items() if k not in _HOST_ENV_STRIP_KEYS}
         env["HOME"] = str(roots.home)
         env["CODEX_HOME"] = str(roots.codex_home)
         env["XDG_CONFIG_HOME"] = str(roots.xdg_config_home)
-    return env
+        env["CLAUDE_CONFIG_DIR"] = str(roots.home / ".claude")
+        return env
+    return dict(os.environ)
 
 
 def _stage_repo_rules(repo_path: Path, sandbox: Path) -> tuple[bool, str]:

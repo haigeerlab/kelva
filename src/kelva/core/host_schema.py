@@ -11,7 +11,12 @@ from typing import Any
 from kelva.core.models import DiagnosticFinding, HostId, HostSchemaStatus
 
 _INT_RE = re.compile(r"^[+-]?\d+$")
-_FLOAT_RE = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$|^[+-]?\d+[eE][+-]?\d+$")
+_BASE_INT_RE = re.compile(r"^0(?:x[0-9a-fA-F]+|o[0-7]+|b[01]+)$")
+_FLOAT_RE = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$|^[+-]?\d+[eE][+-]?\d+$|^[+-]?(?:inf|nan)$")
+_ISO_DATETIME_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})?)?$"
+    r"|^\d{2}:\d{2}:\d{2}(?:\.\d+)?$"
+)
 
 
 @dataclass(frozen=True)
@@ -490,6 +495,42 @@ def _toml_bracket_delta(fragment: str) -> int:
     return delta
 
 
+def _find_ml_close(line: str, delim: str) -> int:
+    pos = 0
+    while pos < len(line):
+        idx = line.find(delim, pos)
+        if idx == -1:
+            return -1
+        if delim == '"""':
+            bs = 0
+            k = idx - 1
+            while k >= 0 and line[k] == "\\":
+                bs += 1
+                k -= 1
+            if bs % 2 == 1:
+                pos = idx + 3
+                continue
+        return idx
+    return -1
+
+
+def _validate_non_relevant_toml_scalar(raw: str) -> None:
+    s = raw.strip()
+    if not s:
+        raise _TomlSyntaxError("empty TOML value")
+    if s in ("true", "false"):
+        return
+    if s[0] in ('"', "'"):
+        _parse_toml_scalar(s)
+        return
+    compact = s.replace("_", "")
+    if _INT_RE.match(compact) or _BASE_INT_RE.match(compact) or _FLOAT_RE.match(compact):
+        return
+    if _ISO_DATETIME_RE.match(s):
+        return
+    raise _TomlSyntaxError(f"invalid TOML scalar: {s!r}")
+
+
 def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
     """Strict Python 3.10 TOML parser for Codex config.toml white-listed keys."""
     root_doc: dict[str, Any] = {}
@@ -574,7 +615,7 @@ def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
             if raw_rhs.startswith(ml):
                 matched_ml = True
                 tail = raw_rhs[3:]
-                close_idx = tail.find(ml)
+                close_idx = _find_ml_close(tail, ml)
                 if close_idx == -1:
                     if is_relevant:
                         raise _TomlUnsupportedError("multiline string in whitelisted key is unsupported")
@@ -584,7 +625,8 @@ def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
                     after = _strip_toml_comment_outside_quotes(tail[close_idx + 3 :])
                     if after:
                         raise _TomlSyntaxError("unexpected tokens after multiline string")
-                    val = tail[:close_idx]
+                    inner_ml = tail[:close_idx]
+                    val = _decode_toml_basic_string(inner_ml) if ml == '"""' else inner_ml
                 break
         if matched_ml:
             if is_relevant:
@@ -594,6 +636,8 @@ def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
         rhs_lstrip = raw_rhs.lstrip()
         if rhs_lstrip.startswith("["):
             delta = _toml_bracket_delta(raw_rhs)
+            if delta < 0:
+                raise _TomlSyntaxError("unbalanced TOML array brackets")
             if delta > 0:
                 if is_relevant:
                     raise _TomlUnsupportedError("multiline array in whitelisted key is unsupported")
@@ -601,7 +645,10 @@ def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
                 skip_array = True
                 continue
             rhs_clean = _strip_toml_comment_outside_quotes(raw_rhs)
+            if not rhs_clean.endswith("]"):
+                raise _TomlSyntaxError("unexpected trailing tokens after TOML array")
             if not is_relevant:
+                _split_top_level_commas(rhs_clean[1:-1])
                 continue
             val = _parse_inline_toml_array(rhs_clean)
         elif rhs_lstrip.startswith("{"):
@@ -611,11 +658,17 @@ def _parse_toml_py310_fallback(text: str) -> dict[str, Any]:
                     raise _TomlUnsupportedError("multiline inline table in whitelisted key is unsupported")
                 raise _TomlSyntaxError("incomplete inline TOML table")
             if not is_relevant:
+                inner_tbl = rhs_clean[1:-1].strip()
+                if inner_tbl:
+                    for item in _split_top_level_commas(inner_tbl):
+                        k, _ = _split_toml_kv(item)
+                        _split_toml_table_path(k)
                 continue
             val = _parse_inline_toml_dict(rhs_clean)
         else:
             rhs_clean = _strip_toml_comment_outside_quotes(raw_rhs)
             if not is_relevant:
+                _validate_non_relevant_toml_scalar(rhs_clean)
                 continue
             val = _parse_toml_scalar(rhs_clean)
 

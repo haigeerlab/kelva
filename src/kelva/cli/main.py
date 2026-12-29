@@ -310,19 +310,32 @@ def _cmd_smoke(args: argparse.Namespace) -> int:
                     exit_code=EXIT_BLOCK_OR_PROTOCOL,
                 )
             traces_dir = Path(args.traces).expanduser()
-            if not traces_dir.is_dir():
+            try:
+                traces_root = traces_dir.resolve(strict=True)
+            except (OSError, RuntimeError) as exc:
+                raise KelvaError(
+                    "SMK_TRACE_MISSING",
+                    "Traces directory does not exist or cannot be resolved",
+                    exit_code=EXIT_BLOCK_OR_PROTOCOL,
+                    details={"reason": str(exc)},
+                ) from exc
+            if not traces_root.is_dir():
                 raise KelvaError(
                     "SMK_TRACE_MISSING",
                     "Traces directory does not exist or is not a directory",
                     exit_code=EXIT_BLOCK_OR_PROTOCOL,
                 )
             for pid in PROBE_IDS:
-                cand = traces_dir / f"{pid}.jsonl"
-                traces[pid] = (
-                    normalize_trace_jsonl(pid, cand.read_text(encoding="utf-8", errors="replace"))
-                    if cand.is_file()
-                    else None
-                )
+                try:
+                    raw_trace = safe_read_text(traces_root, traces_root / f"{pid}.jsonl")
+                except OSError as exc:
+                    raise KelvaError(
+                        "FS_READ_FAILED",
+                        f"Failed to read trace file for probe {pid}",
+                        exit_code=EXIT_BLOCK_OR_PROTOCOL,
+                        details={"reason": str(exc)},
+                    ) from exc
+                traces[pid] = normalize_trace_jsonl(pid, raw_trace) if raw_trace is not None else None
     except KelvaError as exc:
         return emit_error(exc, as_json=args.json, schema="kelva.smoke_report/v1")
 

@@ -266,12 +266,12 @@ def compute_setup_diff(
     to_remove = tuple(
         cid
         for cid in state.all_ids
-        if cid not in state.checked and (recompute_all or cid in state.initial_checked or cid in state.touched_ids)
+        if cid not in state.checked and (recompute_all or cid in state.initial_checked)
     )
     to_add_raw = tuple(
         cid
         for cid in state.all_ids
-        if cid in state.checked and (recompute_all or cid not in state.initial_checked or cid in state.touched_ids)
+        if cid in state.checked and (recompute_all or cid not in state.initial_checked)
     )
     to_add_ordered = resolve_selection(manifest, plugins=to_add_raw).ordered_ids if to_add_raw else ()
 

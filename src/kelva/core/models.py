@@ -381,15 +381,34 @@ class PluginTransitionRecord:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> PluginTransitionRecord:
-        host_raw = str(raw["host"])
-        host: HostId = "agy" if host_raw == "agy" else ("claude" if host_raw == "claude" else "codex")
-        bef_raw = str(raw["before"])
-        before: PluginPresence = "enabled" if bef_raw == "enabled" else ("disabled" if bef_raw == "disabled" else "absent")
-        aft_raw = str(raw["after"])
-        after: PluginPresence = "enabled" if aft_raw == "enabled" else ("disabled" if aft_raw == "disabled" else "absent")
+        host_raw = raw.get("host")
+        if host_raw == "agy":
+            host: HostId = "agy"
+        elif host_raw == "claude":
+            host = "claude"
+        elif host_raw == "codex":
+            host = "codex"
+        else:
+            raise ValueError(f"Invalid plugin transition host: {host_raw!r}")
+        plugin_raw = raw.get("plugin")
+        if not isinstance(plugin_raw, str) or not plugin_raw:
+            raise ValueError(f"Invalid plugin transition plugin id: {plugin_raw!r}")
+        valid_presence: dict[str, PluginPresence] = {
+            "enabled": "enabled",
+            "disabled": "disabled",
+            "absent": "absent",
+        }
+        bef_raw = raw.get("before")
+        if not isinstance(bef_raw, str) or bef_raw not in valid_presence:
+            raise ValueError(f"Invalid plugin transition before state: {bef_raw!r}")
+        before: PluginPresence = valid_presence[bef_raw]
+        aft_raw = raw.get("after")
+        if not isinstance(aft_raw, str) or aft_raw not in valid_presence:
+            raise ValueError(f"Invalid plugin transition after state: {aft_raw!r}")
+        after: PluginPresence = valid_presence[aft_raw]
         return cls(
             host=host,
-            plugin=str(raw["plugin"]),
+            plugin=plugin_raw,
             before=before,
             after=after,
             method=str(raw.get("method", "cli")),
