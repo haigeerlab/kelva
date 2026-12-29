@@ -224,7 +224,7 @@ def _fsync_dir(dir_path: Path) -> None:
 
 def refuse_if_symlink_target(root: Path, candidate: Path) -> Path:
     """Verify parent stays inside root and reject symlink targets (fail-closed)."""
-    if candidate.is_symlink():
+    if _is_symlink(candidate):
         raise KelvaError(
             "FS_SYMLINK_REFUSED_WRITE",
             "Refusing to write through a symlinked rule file (fail-closed)",
@@ -341,9 +341,9 @@ def atomic_write_bytes(
 
 def safe_unlink_file(root: Path, target: Path) -> None:
     """Remove a non-symlink file strictly contained under root."""
-    if not target.exists() and not target.is_symlink():
+    if not _exists_or_symlink(target):
         return
     safe_target = refuse_if_symlink_target(root, target)
-    if safe_target.exists():
+    if _exists_or_symlink(safe_target):
         safe_target.unlink()
         _fsync_dir(safe_target.parent)

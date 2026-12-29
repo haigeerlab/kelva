@@ -8,7 +8,6 @@ import os
 import re
 import secrets
 import shlex
-import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -26,6 +25,10 @@ from kelva.adapters.fs_safe import (
     sha256_file,
 )
 from kelva.adapters.host_cli import format_manual_plugin_command, run_host_plugin_action
+from kelva.adapters.repo_exclude import (
+    _ensure_repo_exclude_entry_with_meta,
+    _remove_repo_exclude_entries,
+)
 from kelva.core.managed_block import inspect_managed_block
 from kelva.core.models import (
     EXIT_ABORTED_OR_TAMPERED,
@@ -48,7 +51,6 @@ from kelva.core.tx_planner import (
 )
 
 _INCOMPLETE_STATES = frozenset({"SNAPSHOT_CREATED", "APPLYING", "VERIFYING", "AUTO_ROLLING_BACK", "MANUAL_ROLLING_BACK"})
-_KELVA_EXCLUDE_ENTRY = ".kelva/"
 _TX_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _BACKUP_REL_RE = re.compile(r"^files/[0-9a-f]{16}\.bak$")
 _REPO_ALLOWED_FILES = frozenset({"AGENTS.md", "CLAUDE.md"})
@@ -301,78 +303,15 @@ def _find_incomplete_tx(tx_root: Path) -> TxManifest | None:
             continue
         try:
             manifest = _load_manifest(child)
-        except KelvaError:
-            continue
+        except KelvaError as exc:
+            raise KelvaError(
+                "TX_SNAPSHOT_FAILED",
+                f"Corrupted transaction manifest in {child.name}: {exc.message}",
+                exit_code=EXIT_BLOCK_OR_PROTOCOL,
+            ) from exc
         if manifest.state in _INCOMPLETE_STATES:
             return manifest
     return None
-
-
-def _ensure_repo_exclude_entry(repo_path: Path) -> tuple[str, ...]:
-    """Ensure `.kelva/` is ignored via git info/exclude (linked-worktree safe, never touches .gitignore)."""
-    if not (repo_path / ".git").exists():
-        return ()
-    check = subprocess.run(
-        ["git", "-C", str(repo_path), "check-ignore", "-q", ".kelva/"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-        shell=False,
-    )
-    if check.returncode == 0:
-        return ()
-    git_path_proc = subprocess.run(
-        ["git", "-C", str(repo_path), "rev-parse", "--git-path", "info/exclude"],
-        capture_output=True,
-        text=True,
-        check=False,
-        shell=False,
-    )
-    if git_path_proc.returncode != 0:
-        return ()
-    raw_exclude = git_path_proc.stdout.strip()
-    if not raw_exclude:
-        return ()
-    exclude_path = Path(raw_exclude)
-    if not exclude_path.is_absolute():
-        exclude_path = repo_path / exclude_path
-    existing = exclude_path.read_text(encoding="utf-8") if exclude_path.is_file() else ""
-    lines = [line.strip() for line in existing.splitlines()]
-    if _KELVA_EXCLUDE_ENTRY in lines:
-        return ()
-    sep = "" if (not existing or existing.endswith("\n")) else "\n"
-    new_text = f"{existing}{sep}{_KELVA_EXCLUDE_ENTRY}\n"
-    atomic_write_text(exclude_path.parent.parent, exclude_path, new_text, default_mode=0o644)
-    return (_KELVA_EXCLUDE_ENTRY,)
-
-
-def _remove_repo_exclude_entries(repo_path: Path, entries: tuple[str, ...]) -> None:
-    """Keep `.kelva/` excluded whenever snapshots/logs still reside inside `.kelva/`."""
-    if not entries or not (repo_path / ".git").exists():
-        return
-    if (repo_path / ".kelva").exists():
-        return
-    git_path_proc = subprocess.run(
-        ["git", "-C", str(repo_path), "rev-parse", "--git-path", "info/exclude"],
-        capture_output=True,
-        text=True,
-        check=False,
-        shell=False,
-    )
-    if git_path_proc.returncode != 0:
-        return
-    raw_exclude = git_path_proc.stdout.strip()
-    if not raw_exclude:
-        return
-    exclude_path = Path(raw_exclude)
-    if not exclude_path.is_absolute():
-        exclude_path = repo_path / exclude_path
-    if not exclude_path.is_file():
-        return
-    remove_set = set(entries)
-    lines = exclude_path.read_text(encoding="utf-8").splitlines(keepends=True)
-    kept = [line for line in lines if line.strip() not in remove_set]
-    atomic_write_text(exclude_path.parent.parent, exclude_path, "".join(kept), default_mode=0o644)
 
 
 def _rollback_snapshot(
@@ -441,7 +380,11 @@ def _rollback_snapshot(
     # 3. Roll back repo info/exclude additions if any.
     if scope == "repo" and repo_path is not None and manifest.exclude_entries_added:
         try:
-            _remove_repo_exclude_entries(repo_path, manifest.exclude_entries_added)
+            _remove_repo_exclude_entries(
+                repo_path,
+                manifest.exclude_entries_added,
+                leading_newline=manifest.exclude_leading_newline,
+            )
         except (KelvaError, OSError):
             ok = False
             manual_lines.append(f"Remove added .kelva/ entry from git info/exclude in {shlex.quote(str(repo_path))}")
@@ -472,7 +415,15 @@ def execute_tx_plan(
     )
 
     with acquire_scope_lock(roots, scope, repo_path):
-        incomplete = _find_incomplete_tx(tx_root)
+        try:
+            incomplete = _find_incomplete_tx(tx_root)
+        except KelvaError as exc:
+            return TxExecutionResult(
+                tx_manifest=None,
+                exit_code=exc.exit_code,
+                error_code=exc.code,
+                message=exc.message,
+            )
         if incomplete is not None:
             return TxExecutionResult(
                 tx_manifest=incomplete,
@@ -554,8 +505,9 @@ def execute_tx_plan(
             ]
 
             exclude_added: tuple[str, ...] = ()
+            exclude_leading_newline = False
             if scope == "repo" and repo_path is not None:
-                exclude_added = _ensure_repo_exclude_entry(repo_path)
+                exclude_added, exclude_leading_newline = _ensure_repo_exclude_entry_with_meta(repo_path)
 
             manifest = TxManifest(
                 tx_id=assigned_id,
@@ -568,6 +520,7 @@ def execute_tx_plan(
                 plugin_transitions=tuple(transitions),
                 skipped_actions=(),
                 exclude_entries_added=exclude_added,
+                exclude_leading_newline=exclude_leading_newline,
             )
             _save_manifest(tx_root, tx_dir, manifest)
         except (KelvaError, OSError) as exc:

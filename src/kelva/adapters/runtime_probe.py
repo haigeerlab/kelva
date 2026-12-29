@@ -39,24 +39,25 @@ def _run_isolated_probe(
             env["XDG_CACHE_HOME"] = probe_tmp
             env["GH_CONFIG_DIR"] = probe_tmp
             env["GH_NO_UPDATE_NOTIFIER"] = "1"
-            proc = subprocess.Popen(
-                [exe, flag],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                shell=False,
-                env=env,
-                start_new_session=True,
-            )
-            stdout, stderr = proc.communicate(timeout=timeout_sec)
-    except subprocess.TimeoutExpired:
-        if proc is not None:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            proc.communicate()
-        return None, ""
+                proc = subprocess.Popen(
+                    [exe, flag],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    shell=False,
+                    env=env,
+                    start_new_session=True,
+                )
+                stdout, stderr = proc.communicate(timeout=timeout_sec)
+            except subprocess.TimeoutExpired:
+                if proc is not None:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    proc.communicate()
+                return None, ""
     except OSError:
         return None, ""
     combined = (stdout or stderr).strip()

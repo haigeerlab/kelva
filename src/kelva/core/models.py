@@ -358,6 +358,21 @@ class TxFileRecord:
         )
 
 
+_HOST_IDS: dict[str, HostId] = {"agy": "agy", "claude": "claude", "codex": "codex"}
+_PLUGIN_PRESENCES: dict[str, PluginPresence] = {"enabled": "enabled", "disabled": "disabled", "absent": "absent"}
+_TX_SCOPES: dict[str, TxScope] = {"repo": "repo", "global": "global"}
+_STRATEGIES: dict[str, Strategy] = {
+    "A": "A", "B": "B", "C": "C", "D": "D", "reconcile": "reconcile", "uninstall": "uninstall",
+}
+_TX_STATES: dict[str, TxState] = {
+    "INIT": "INIT", "PREFLIGHT": "PREFLIGHT", "SNAPSHOT_CREATED": "SNAPSHOT_CREATED",
+    "APPLYING": "APPLYING", "VERIFYING": "VERIFYING", "COMMITTED": "COMMITTED",
+    "AUTO_ROLLING_BACK": "AUTO_ROLLING_BACK", "ROLLED_BACK": "ROLLED_BACK",
+    "ROLLBACK_FAILED_MANUAL_RECOVERY": "ROLLBACK_FAILED_MANUAL_RECOVERY",
+    "MANUAL_ROLLING_BACK": "MANUAL_ROLLING_BACK",
+}
+
+
 @dataclass(frozen=True)
 class PluginTransitionRecord:
     host: HostId
@@ -381,20 +396,32 @@ class PluginTransitionRecord:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> PluginTransitionRecord:
-        host_raw = str(raw["host"])
-        host: HostId = "agy" if host_raw == "agy" else ("claude" if host_raw == "claude" else "codex")
-        bef_raw = str(raw["before"])
-        before: PluginPresence = "enabled" if bef_raw == "enabled" else ("disabled" if bef_raw == "disabled" else "absent")
-        aft_raw = str(raw["after"])
-        after: PluginPresence = "enabled" if aft_raw == "enabled" else ("disabled" if aft_raw == "disabled" else "absent")
+        if not isinstance(raw, dict):
+            raise ValueError("Plugin transition record must be an object")
+        host_raw = raw.get("host")
+        if not isinstance(host_raw, str) or host_raw not in _HOST_IDS:
+            raise ValueError(f"Invalid plugin transition host: {host_raw!r}")
+        plugin_raw = raw.get("plugin")
+        if not isinstance(plugin_raw, str) or not plugin_raw:
+            raise ValueError(f"Invalid plugin transition plugin id: {plugin_raw!r}")
+        bef_raw = raw.get("before")
+        if not isinstance(bef_raw, str) or bef_raw not in _PLUGIN_PRESENCES:
+            raise ValueError(f"Invalid plugin transition before state: {bef_raw!r}")
+        aft_raw = raw.get("after")
+        if not isinstance(aft_raw, str) or aft_raw not in _PLUGIN_PRESENCES:
+            raise ValueError(f"Invalid plugin transition after state: {aft_raw!r}")
+        intent_raw = raw.get("intentRecorded", False)
+        confirmed_raw = raw.get("confirmed", False)
+        if not isinstance(intent_raw, bool) or not isinstance(confirmed_raw, bool):
+            raise ValueError("Plugin transition boolean flags must be booleans")
         return cls(
-            host=host,
-            plugin=str(raw["plugin"]),
-            before=before,
-            after=after,
+            host=_HOST_IDS[host_raw],
+            plugin=plugin_raw,
+            before=_PLUGIN_PRESENCES[bef_raw],
+            after=_PLUGIN_PRESENCES[aft_raw],
             method=str(raw.get("method", "cli")),
-            intent_recorded=bool(raw.get("intentRecorded", False)),
-            confirmed=bool(raw.get("confirmed", False)),
+            intent_recorded=intent_raw,
+            confirmed=confirmed_raw,
         )
 
 
@@ -410,9 +437,10 @@ class TxManifest:
     plugin_transitions: tuple[PluginTransitionRecord, ...] = ()
     skipped_actions: tuple[dict[str, str], ...] = ()
     exclude_entries_added: tuple[str, ...] = ()
+    exclude_leading_newline: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "schema": "kelva.tx_manifest/v1",
             "txId": self.tx_id,
             "scope": self.scope,
@@ -425,50 +453,29 @@ class TxManifest:
             "skippedActions": [dict(item) for item in self.skipped_actions],
             "excludeEntriesAdded": list(self.exclude_entries_added),
         }
+        if self.exclude_leading_newline:
+            payload["excludeLeadingNewline"] = True
+        return payload
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> TxManifest:
         scope_raw = raw.get("scope")
-        if scope_raw == "repo":
-            scope: TxScope = "repo"
-        elif scope_raw == "global":
-            scope = "global"
-        else:
+        if not isinstance(scope_raw, str) or scope_raw not in _TX_SCOPES:
             raise ValueError(f"Invalid transaction scope: {scope_raw!r}")
+        scope: TxScope = _TX_SCOPES[scope_raw]
 
         strat_raw = raw.get("strategy")
-        strategy: Strategy
-        if strat_raw == "A":
-            strategy = "A"
-        elif strat_raw == "B":
-            strategy = "B"
-        elif strat_raw == "C":
-            strategy = "C"
-        elif strat_raw == "D":
-            strategy = "D"
-        elif strat_raw == "reconcile":
-            strategy = "reconcile"
-        elif strat_raw == "uninstall":
-            strategy = "uninstall"
-        else:
+        if not isinstance(strat_raw, str) or strat_raw not in _STRATEGIES:
             raise ValueError(f"Invalid transaction strategy: {strat_raw!r}")
+        strategy: Strategy = _STRATEGIES[strat_raw]
 
         state_raw = raw.get("state")
-        valid_states: dict[str, TxState] = {
-            "INIT": "INIT",
-            "PREFLIGHT": "PREFLIGHT",
-            "SNAPSHOT_CREATED": "SNAPSHOT_CREATED",
-            "APPLYING": "APPLYING",
-            "VERIFYING": "VERIFYING",
-            "COMMITTED": "COMMITTED",
-            "AUTO_ROLLING_BACK": "AUTO_ROLLING_BACK",
-            "ROLLED_BACK": "ROLLED_BACK",
-            "ROLLBACK_FAILED_MANUAL_RECOVERY": "ROLLBACK_FAILED_MANUAL_RECOVERY",
-            "MANUAL_ROLLING_BACK": "MANUAL_ROLLING_BACK",
-        }
-        if not isinstance(state_raw, str) or state_raw not in valid_states:
+        if not isinstance(state_raw, str) or state_raw not in _TX_STATES:
             raise ValueError(f"Invalid transaction state: {state_raw!r}")
-        state: TxState = valid_states[state_raw]
+        state: TxState = _TX_STATES[state_raw]
+        excl_nl = raw.get("excludeLeadingNewline", False)
+        if not isinstance(excl_nl, bool):
+            raise ValueError("excludeLeadingNewline must be a boolean")
         files = tuple(TxFileRecord.from_dict(item) for item in raw.get("files", []))
         transitions = tuple(PluginTransitionRecord.from_dict(item) for item in raw.get("pluginTransitions", []))
         skipped = tuple(
@@ -488,4 +495,5 @@ class TxManifest:
             plugin_transitions=transitions,
             skipped_actions=skipped,
             exclude_entries_added=excluded,
+            exclude_leading_newline=excl_nl,
         )

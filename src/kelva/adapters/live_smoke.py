@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from kelva.adapters.fs_safe import IsolatedRoots, safe_read_text
+from kelva.adapters.fs_safe import IsolatedRoots, safe_read_text, safe_resolve_under
 from kelva.core.models import HostId, KelvaError
 from kelva.core.smoke_normalize import SmokeTrace, normalize_trace_jsonl
 from kelva.core.smoke_rules import PROBE_IDS
@@ -57,13 +57,29 @@ def _build_readonly_argv(host: HostId, exe: str, sandbox: Path, prompt: str) -> 
     return None
 
 
+_HOST_ENV_STRIP_KEYS: tuple[str, ...] = (
+    "CLAUDE_CONFIG_DIR",
+    "GEMINI_CONFIG_DIR",
+    "ANTIGRAVITY_CONFIG_DIR",
+    "XDG_CONFIG_HOME",
+    "CODEX_HOME",
+)
+
+
 def _build_child_env(roots: IsolatedRoots | None) -> dict[str, str]:
-    env = dict(os.environ)
     if roots is not None and roots.isolated:
+        # Verify default and overridden config roots stay inside isolated home (reject escaping symlinks).
+        codex_home = safe_resolve_under(roots.home, roots.codex_home, allow_missing=True)
+        xdg_config_home = safe_resolve_under(roots.home, roots.xdg_config_home, allow_missing=True)
+        claude_config_dir = safe_resolve_under(roots.home, roots.home / ".claude", allow_missing=True)
+        safe_resolve_under(roots.home, roots.home / ".gemini", allow_missing=True)
+        env = {k: v for k, v in os.environ.items() if k not in _HOST_ENV_STRIP_KEYS}
         env["HOME"] = str(roots.home)
-        env["CODEX_HOME"] = str(roots.codex_home)
-        env["XDG_CONFIG_HOME"] = str(roots.xdg_config_home)
-    return env
+        env["CODEX_HOME"] = str(codex_home)
+        env["XDG_CONFIG_HOME"] = str(xdg_config_home)
+        env["CLAUDE_CONFIG_DIR"] = str(claude_config_dir)
+        return env
+    return dict(os.environ)
 
 
 def _stage_repo_rules(repo_path: Path, sandbox: Path) -> tuple[bool, str]:
@@ -94,7 +110,10 @@ def run_live_probes(
     if not exe:
         return True, {pid: None for pid in PROBE_IDS}, "host_cli_missing"
 
-    child_env = _build_child_env(roots)
+    try:
+        child_env = _build_child_env(roots)
+    except KelvaError:
+        return True, {pid: None for pid in PROBE_IDS}, "live_isolation_escape"
     traces: dict[str, SmokeTrace | None] = {}
     with tempfile.TemporaryDirectory(prefix="kelva-smoke-") as tmp_dir:
         sandbox = Path(tmp_dir)

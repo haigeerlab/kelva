@@ -127,10 +127,9 @@ def format_manual_plugin_command(host: HostId, action: PluginActionKind, plugin_
     """Return a shell-quoted equivalent manual command for the target host CLI."""
     binary = _HOST_CLI_BIN[host]
     if host == "codex":
-        if action in ("enable", "disable"):
-            return f"codex plugin remove -- {shlex.quote(plugin_id)}"
-        if action == "install":
+        if action in ("install", "enable"):
             return f"codex plugin add -- {shlex.quote(plugin_id)}"
+        # Codex CLI has no native `plugin disable`; remove stays the honest manual alternative.
         return f"codex plugin remove -- {shlex.quote(plugin_id)}"
     if host == "agy":
         return " ".join([binary, "plugin", action, shlex.quote(plugin_id)])
@@ -193,14 +192,26 @@ def run_host_plugin_install(
         return HostPluginOpResult(status="FAIL", detail="FS_SYMLINK_ESCAPE")
     slot_path = source_slot_dir.resolve(strict=False)
     manual_uninstall = format_manual_plugin_command(host, "uninstall", selector)
+    if not _validate_selector(selector):
+        return HostPluginOpResult(status="FAIL", detail="invalid_plugin_selector")
     if not exe:
+        if host == "agy":
+            try:
+                target_dir = (
+                    slot_path
+                    if subdir == "."
+                    else safe_resolve_under(slot_path, slot_path / subdir, allow_missing=False)
+                )
+            except KelvaError as exc:
+                return HostPluginOpResult(status="FAIL", detail=exc.code)
+            manual_install = f"agy plugin install {shlex.quote(str(target_dir))}"
+        else:
+            manual_install = format_manual_plugin_command(host, "install", selector)
         return HostPluginOpResult(
             status="SKIPPED",
             detail="cli_missing",
-            manual_command=f"{binary} plugin install {shlex.quote(selector)}",
+            manual_command=manual_install,
         )
-    if not _validate_selector(selector):
-        return HostPluginOpResult(status="FAIL", detail="invalid_plugin_selector")
 
     records: list[OwnershipRecord] = []
     commands_run: list[str] = []
